@@ -1,0 +1,3 @@
+# Dependencies
+
+No third-party Python dependencies. Requires Python 3.10 or newer.

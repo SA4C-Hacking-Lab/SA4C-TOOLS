@@ -1,0 +1,3 @@
+# Dependencies
+
+Python 3.9+ standard library only. No third-party runtime dependencies.

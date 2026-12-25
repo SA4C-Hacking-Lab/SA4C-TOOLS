@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": 1660,
+  "name": "release-notes-fragment-builder",
+  "title": "Release notes fragment builder",
+  "description": "Combine a JSON list of categorized release-note fragments into readable Markdown.",
+  "category": "defensive-development-tooling",
+  "language": "Python",
+  "entrypoint": "python -m release_notes_fragment_builder",
+  "status": "provisional",
+  "integration": "Portfolio B; validate against Portfolio A registry/schema before integration",
+  "capabilities": [
+    "Category grouping",
+    "Markdown heading and bullet generation",
+    "File output or stdout"
+  ],
+  "limitations": "Accepts a JSON array of objects with category and text. It does not infer changes from Git history."
+}

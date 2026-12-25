@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1617,
+  "name": "junit-flaky-test-detector",
+  "language": "python",
+  "entrypoint": "junit_flaky_test_detector.py",
+  "description": "Identify test cases whose outcomes differ across multiple JUnit XML report files.",
+  "dependencies": []
+}

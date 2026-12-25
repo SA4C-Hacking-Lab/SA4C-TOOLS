@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": 1566,
+  "name": "prometheus-rule-auditor",
+  "version": "0.1.0",
+  "category": "Cloud & DevOps Applications",
+  "entrypoint": "prometheus_rule_auditor:main",
+  "runtime": "python>=3.11",
+  "dependencies": []
+}

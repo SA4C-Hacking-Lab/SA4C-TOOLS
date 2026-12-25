@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1593,
+  "name": "http-method-matrix",
+  "language": "python",
+  "entrypoint": "http_method_matrix.py",
+  "description": "Build a method matrix from a local JSON route inventory.",
+  "dependencies": []
+}

@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""sa-html-lint: common HTML structure and accessibility problems."""
+import argparse, signal, sys
+from html.parser import HTMLParser
+
+VERSION = "1.0.0"
+VOID = set("area base br col embed hr img input link meta source track wbr".split())
+OPTIONAL = set("html head body p li dt dd tr td th thead tbody tfoot option optgroup rp rt colgroup caption".split())
+
+
+class Lint(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.found, self.stack, self.ids, self.labels, self.inputs, self.seen = [], [], set(), set(), [], set()
+        self.named = []  # open <a>/<button>: [tag, line, has_text]
+
+    def add(self, text, line=None):
+        self.found.append((line or self.getpos()[0], text))
+
+    def handle_decl(self, decl):
+        if decl.lower().startswith("doctype"):
+            self.seen.add("doctype")
+
+    def handle_starttag(self, tag, attrs):
+        a = {k: v or "" for k, v in attrs}
+        self.seen.add(tag)
+        if tag == "html" and not a.get("lang"):
+            self.add("<html> has no lang")
+        if tag == "meta" and a.get("name", "").lower() == "viewport":
+            self.seen.add("viewport")
+        if "id" in a:
+            if a["id"] in self.ids:
+                self.add("duplicate id '%s'" % a["id"])
+            self.ids.add(a["id"])
+        if tag == "img":
+            if "alt" not in a:
+                self.add("<img> has no alt")
+            elif a["alt"] and self.named:
+                self.named[-1][2] = True
+        if tag == "label" and a.get("for"):
+            self.labels.add(a["for"])
+        if tag in ("input", "select", "textarea") and a.get("type") not in ("hidden", "submit", "button", "reset", "image"):
+            if not (a.get("aria-label") or a.get("aria-labelledby") or a.get("title") or any(t == "label" for t, _ in self.stack)):
+                self.inputs.append((a.get("id"), self.getpos()[0], tag))
+        if tag in ("a", "button"):
+            self.named.append([tag, self.getpos()[0], bool(a.get("aria-label") or a.get("title") or a.get("aria-labelledby"))])
+        if tag not in VOID:
+            self.stack.append((tag, self.getpos()[0]))
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag not in VOID:
+            self.handle_endtag(tag)
+
+    def handle_data(self, data):
+        if data.strip() and self.named:
+            self.named[-1][2] = True
+
+    def handle_endtag(self, tag):
+        if tag in VOID:
+            return
+        if self.named and self.named[-1][0] == tag:
+            _, line, ok = self.named.pop()
+            if not ok:
+                self.add("<%s> has no text or label" % tag, line)
+        for i in range(len(self.stack) - 1, -1, -1):
+            if self.stack[i][0] == tag:
+                for name, line in self.stack[i + 1:]:
+                    if name not in OPTIONAL:
+                        self.add("<%s> is never closed" % name, line)
+                del self.stack[i:]
+                return
+        self.add("</%s> has no opening tag" % tag)
+
+    def finish(self, whole):
+        self.close()
+        for name, line in self.stack:
+            if name not in OPTIONAL:
+                self.add("<%s> is never closed" % name, line)
+        for ident, line, tag in self.inputs:
+            if not ident or ident not in self.labels:
+                self.add("<%s> has no label" % tag, line)
+        if whole:
+            for key, text in (("doctype", "no <!doctype html>"), ("title", "no <title>"), ("viewport", "no viewport meta")):
+                if key not in self.seen:
+                    self.add(text, 1)
+        return sorted(self.found)
+
+
+def lint(text):
+    parser = Lint()
+    parser.feed(text)
+    low = text.lower()
+    return parser.finish("<html" in low or "<!doctype" in low)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-html-lint", description="Exit 0 clean, 1 problems, 2 cannot read.")
+    p.add_argument("--version", action="version", version="sa-html-lint " + VERSION)
+    p.add_argument("files", nargs="+")
+    a = p.parse_args(argv)
+    code = 0
+    for path in a.files:
+        try:
+            with open(path, "rb") as f:
+                data = f.read(5 << 20)
+            found = lint(data.decode("utf-8-sig"))
+        except (OSError, UnicodeDecodeError) as e:
+            print("sa-html-lint: %s: %s" % (path, e), file=sys.stderr)
+            code = 2
+            continue
+        for line, text in found:
+            print("%s:%d: %s" % (path, line, "".join(c if c.isprintable() else "?" for c in text)))
+        code = max(code, 1 if found else 0)
+    return code
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

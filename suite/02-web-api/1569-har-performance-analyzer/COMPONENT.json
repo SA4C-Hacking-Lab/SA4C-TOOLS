@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": 1569,
+  "name": "har-performance-analyzer",
+  "version": "0.1.0",
+  "category": "Web Development & API Engineering",
+  "entrypoint": "har_performance_analyzer:main",
+  "runtime": "python>=3.11",
+  "dependencies": []
+}

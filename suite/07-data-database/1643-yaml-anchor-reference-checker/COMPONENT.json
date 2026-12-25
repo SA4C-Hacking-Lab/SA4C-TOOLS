@@ -1,0 +1,11 @@
+{
+  "package_id": 1643,
+  "name": "yaml-anchor-reference-checker",
+  "version": "0.1.0",
+  "language": "python",
+  "runtime": "python>=3.10",
+  "dependencies": [],
+  "entrypoint": "python -m yaml_anchor_reference_checker",
+  "integration_status": "PROVISIONAL",
+  "description": "Check YAML text for anchor and alias reference consistency."
+}

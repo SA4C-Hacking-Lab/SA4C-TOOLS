@@ -1,0 +1,11 @@
+{
+  "package_id": 1642,
+  "name": "python-import-graph",
+  "version": "0.1.0",
+  "language": "python",
+  "runtime": "python>=3.10",
+  "dependencies": [],
+  "entrypoint": "python -m python_import_graph",
+  "integration_status": "PROVISIONAL",
+  "description": "Build a lightweight import graph for Python source files."
+}

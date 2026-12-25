@@ -1,0 +1,32 @@
+{
+  "package_id": 1529,
+  "name": "csv-schema-drift",
+  "stable_identifier": "org.sa4c.portfolio-b.csv-schema-drift",
+  "version": "0.1.0",
+  "category": "Database & Data Engineering Applications",
+  "description": "Compare CSV headers and inferred coarse column types between two snapshots to identify schema additions, removals, and type shifts.",
+  "license": "MIT",
+  "dependencies": [],
+  "architecture_compatibility": [
+    "any"
+  ],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "installation_metadata": {
+    "format_status": "PROVISIONAL"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m csv_schema_drift",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

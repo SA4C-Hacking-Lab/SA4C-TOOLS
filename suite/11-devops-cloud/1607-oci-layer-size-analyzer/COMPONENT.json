@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1607,
+  "name": "oci-layer-size-analyzer",
+  "language": "python",
+  "entrypoint": "oci_layer_size_analyzer.py",
+  "description": "Report compressed layer sizes from an OCI image manifest JSON document.",
+  "dependencies": []
+}

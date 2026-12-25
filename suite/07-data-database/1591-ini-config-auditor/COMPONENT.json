@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1591,
+  "name": "ini-config-auditor",
+  "language": "python",
+  "entrypoint": "ini_config_auditor.py",
+  "description": "Audit INI files and reject duplicate options.",
+  "dependencies": []
+}

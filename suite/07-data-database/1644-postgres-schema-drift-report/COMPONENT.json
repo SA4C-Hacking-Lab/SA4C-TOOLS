@@ -1,0 +1,11 @@
+{
+  "package_id": 1644,
+  "name": "postgres-schema-drift-report",
+  "version": "0.1.0",
+  "language": "python",
+  "runtime": "python>=3.10",
+  "dependencies": [],
+  "entrypoint": "python -m postgres_schema_drift_report",
+  "integration_status": "PROVISIONAL",
+  "description": "Compare two PostgreSQL schema snapshots using normalized SQL statements."
+}

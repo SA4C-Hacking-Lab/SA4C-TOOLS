@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1582,
+  "name": "kubernetes-resource-auditor",
+  "language": "python",
+  "entrypoint": "kubernetes_resource_auditor.py",
+  "description": "Inspect Kubernetes workload YAML text for containers missing CPU or memory requests/limits.",
+  "dependencies": []
+}

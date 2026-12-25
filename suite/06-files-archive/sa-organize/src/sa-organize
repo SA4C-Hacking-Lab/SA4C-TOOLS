@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""sa-organize: sort the files of one folder into subfolders."""
+import argparse, json, os, signal, sys, time
+
+VERSION = "1.0.0"
+LOG = ".sa-organize.json"
+TYPES = {"images": "jpg jpeg png gif webp bmp svg heic", "video": "mp4 mkv webm avi mov 3gp", "audio": "mp3 m4a ogg wav flac opus",
+         "documents": "pdf doc docx xls xlsx ppt pptx txt md odt csv", "archives": "zip tar gz xz bz2 7z rar", "apps": "apk apks xapk deb"}
+
+
+def folder_for(path, name, by):
+    if by == "date":
+        return time.strftime("%Y-%m", time.localtime(os.path.getmtime(path)))
+    ext = os.path.splitext(name)[1][1:].lower()
+    return next((k for k, v in TYPES.items() if ext in v.split()), "other")
+
+
+def plan(root, by):
+    moves = []
+    for name in sorted(os.listdir(root)):
+        path = os.path.join(root, name)
+        if not name.startswith(".") and os.path.isfile(path) and not os.path.islink(path):
+            moves.append((name, os.path.join(folder_for(path, name, by), name)))
+    return moves
+
+
+def move(src, dst):
+    os.link(src, dst)  # unlike rename, this never overwrites
+    os.unlink(src)
+
+
+def apply(root, moves):
+    log = os.path.join(root, LOG)
+    if os.path.exists(log):
+        raise OSError("an earlier run can still be undone; run --undo or delete %s" % log)
+    with open(log, "x", encoding="utf-8") as f:
+        json.dump(moves, f)  # written first, so an interrupted run can be undone
+    done = skipped = 0
+    for old, new in moves:
+        target = os.path.join(root, new)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        if os.path.lexists(target) or os.path.islink(os.path.dirname(target)):
+            print("skipped %s (target exists)" % old)
+            skipped += 1
+            continue
+        move(os.path.join(root, old), target)
+        done += 1
+    print("moved %d, skipped %d" % (done, skipped))
+    return 1 if skipped else 0
+
+
+def undo(root):
+    with open(os.path.join(root, LOG), encoding="utf-8") as f:
+        moves = json.load(f)
+    left = 0
+    for old, new in moves:
+        src, dst = os.path.join(root, new), os.path.join(root, old)
+        if os.path.basename(old) != old or os.path.isabs(new) or ".." in new.split(os.sep):
+            raise ValueError("unsafe entry in the undo log")
+        if not os.path.isfile(src):
+            continue
+        if os.path.lexists(dst):
+            print("not restored: %s exists" % old)
+            left += 1
+            continue
+        move(src, dst)
+    if not left:
+        os.unlink(os.path.join(root, LOG))
+    return 1 if left else 0
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-organize", description="Preview unless --apply. Hidden files and subfolders stay.")
+    p.add_argument("--version", action="version", version="sa-organize " + VERSION)
+    p.add_argument("folder")
+    p.add_argument("--by", choices=["type", "date"], default="type")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--apply", action="store_true")
+    g.add_argument("--undo", action="store_true")
+    a = p.parse_args(argv)
+    try:
+        if a.undo:
+            return undo(a.folder)
+        moves = plan(a.folder, a.by)
+        if a.apply and moves:
+            return apply(a.folder, moves)
+        for old, new in moves:
+            print("%s -> %s" % (old, new))
+        print("%d file(s); use --apply to move" % len(moves))
+        return 0
+    except (OSError, ValueError, TypeError) as e:
+        print("sa-organize: %s" % e, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1612,
+  "name": "markdown-table-validator",
+  "language": "python",
+  "entrypoint": "markdown_table_validator.py",
+  "description": "Validate Markdown pipe-table row widths and separator rows.",
+  "dependencies": []
+}

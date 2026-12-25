@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""sa-logrotate: rotate and compress logs; preview unless --apply."""
+import argparse, gzip, os, shutil, signal, stat, sys
+
+VERSION = "1.0.0"
+
+
+def rotate(path, keep):
+    """copy-then-truncate, so a program holding the log open keeps writing to it."""
+    if os.path.lexists(path + ".tmp.gz"):
+        raise OSError("leftover file, remove it first: %s.tmp.gz" % path)
+    for i in range(1, keep + 1):
+        name = "%s.%d.gz" % (path, i)
+        if os.path.islink(name):
+            raise OSError("refusing, %s is a symlink" % name)
+    with open(path, "rb") as src:
+        fd = os.open(path + ".tmp.gz", os.O_WRONLY | os.O_CREAT | os.O_EXCL, stat.S_IMODE(os.fstat(src.fileno()).st_mode))
+        with os.fdopen(fd, "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb") as out:
+            shutil.copyfileobj(src, out)
+    for i in range(keep - 1, 0, -1):
+        if os.path.exists("%s.%d.gz" % (path, i)):
+            os.replace("%s.%d.gz" % (path, i), "%s.%d.gz" % (path, i + 1))
+    os.replace(path + ".tmp.gz", path + ".1.gz")
+    os.truncate(path, 0)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-logrotate", description="Rotate logs that reached a size.")
+    p.add_argument("--version", action="version", version="sa-logrotate " + VERSION)
+    p.add_argument("files", nargs="+")
+    p.add_argument("-s", "--size", type=int, default=1024, help="minimum size in KB (default 1024)")
+    p.add_argument("-k", "--keep", type=int, default=5)
+    p.add_argument("--apply", action="store_true")
+    a = p.parse_args(argv)
+    if a.size < 0 or not 1 <= a.keep <= 1000:
+        p.error("size 0 or more, keep 1-1000")
+    code = 0
+    for path in a.files:
+        try:
+            st = os.lstat(path)
+            if not stat.S_ISREG(st.st_mode):
+                raise OSError("not a regular file")
+            if not st.st_size or st.st_size < a.size * 1024:
+                print("%s: below size, left alone" % path)
+            elif a.apply:
+                rotate(path, a.keep)
+                print("%s: rotated" % path)
+            else:
+                print("%s: would rotate (use --apply)" % path)
+        except OSError as e:
+            print("sa-logrotate: %s: %s" % (path, e), file=sys.stderr)
+            code = 2
+    return code
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""sa-gradle-doctor: static checks of a Gradle project. Nothing is executed."""
+import argparse, os, re, signal, sys
+
+VERSION = "1.0.0"
+
+
+def read(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read(1 << 20)
+    except OSError:
+        return ""
+
+
+def check(root):
+    j = lambda *p: os.path.join(root, *p)
+    found = []
+    builds = []
+    for base, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in ("build", ".git", ".gradle", "node_modules"))
+        builds += [os.path.join(base, f) for f in sorted(files) if f in ("build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts")]
+    if not builds:
+        raise ValueError("no Gradle files here")
+    if not os.path.isfile(j("gradlew")):
+        found.append(("error", "gradlew is missing"))
+    elif not os.access(j("gradlew"), os.X_OK):
+        found.append(("warn", "gradlew is not executable (chmod +x gradlew)"))
+    elif b"\r\n" in open(j("gradlew"), "rb").read():
+        found.append(("error", "gradlew has CRLF line endings"))
+    if not os.path.isfile(j("gradle", "wrapper", "gradle-wrapper.jar")):
+        found.append(("error", "gradle-wrapper.jar is missing"))
+    wrapper = read(j("gradle", "wrapper", "gradle-wrapper.properties"))
+    if "distributionUrl" not in wrapper:
+        found.append(("error", "wrapper has no distributionUrl"))
+    else:
+        if re.search(r"distributionUrl\s*=\s*http\\?:", wrapper):
+            found.append(("error", "distributionUrl uses http, not https"))
+        if "distributionSha256Sum" not in wrapper:
+            found.append(("info", "no distributionSha256Sum in the wrapper"))
+    for path in builds:
+        text = re.sub(r"(?m)^\s*//.*$", "", read(path))
+        name = os.path.relpath(path, root)
+        if "jcenter()" in text:
+            found.append(("warn", "%s: jcenter() is read-only and outdated" % name))
+        for dep in re.findall(r"""["']([\w.-]+:[\w.-]+:[\d.]*\+)["']""", text):
+            found.append(("warn", "%s: changing version %s" % (name, dep)))
+        if re.search(r"""(?i)(storePassword|keyPassword)\s*[= ]\s*["']""", text):
+            found.append(("error", "%s: signing password written in the file" % name))
+    if os.path.isfile(j("local.properties")) and "local.properties" not in read(j(".gitignore")):
+        found.append(("warn", "local.properties is not in .gitignore"))
+    if "org.gradle.jvmargs" not in read(j("gradle.properties")):
+        found.append(("info", "org.gradle.jvmargs not set (small devices may run out of memory)"))
+    return found
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-gradle-doctor", description="Exit 1 when there are errors or warnings.")
+    p.add_argument("--version", action="version", version="sa-gradle-doctor " + VERSION)
+    p.add_argument("folder", nargs="?", default=".")
+    a = p.parse_args(argv)
+    try:
+        found = check(a.folder)
+    except (OSError, ValueError) as e:
+        print("sa-gradle-doctor: %s" % e, file=sys.stderr)
+        return 2
+    for level, text in found:
+        print("%-5s %s" % (level, text))
+    bad = sum(level != "info" for level, _ in found)
+    print("%d problem(s), %d note(s)" % (bad, len(found) - bad))
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

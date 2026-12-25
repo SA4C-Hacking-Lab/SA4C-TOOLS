@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1611,
+  "name": "git-note-ref-auditor",
+  "language": "python",
+  "entrypoint": "git_note_ref_auditor.py",
+  "description": "Inventory Git notes refs from a local repository without modifying refs.",
+  "dependencies": []
+}

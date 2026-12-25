@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""sa-dns: look up DNS records and compare resolvers."""
+import argparse, ipaddress, json, secrets, socket, struct, sys, time
+
+VERSION = "1.0.0"
+TYPES = {"A": 1, "NS": 2, "CNAME": 5, "SOA": 6, "PTR": 12, "MX": 15, "TXT": 16, "AAAA": 28}
+NAMES = {v: k for k, v in TYPES.items()}
+RCODES = {1: "FORMERR", 2: "SERVFAIL", 3: "NXDOMAIN", 4: "NOTIMP", 5: "REFUSED"}
+PUBLIC = ("1.1.1.1", "8.8.8.8", "9.9.9.9")
+
+
+class DnsError(Exception):
+    pass
+
+
+def encode(name):
+    out = b""
+    for label in name.rstrip(".").split("."):
+        try:
+            raw = label.encode("ascii") if label.isascii() else label.encode("idna")
+        except UnicodeError:
+            raise DnsError("invalid name: %r" % name)
+        if not 0 < len(raw) < 64:
+            raise DnsError("invalid name: %r" % name)
+        out += bytes([len(raw)]) + raw
+    if len(out) > 254:
+        raise DnsError("name too long")
+    return out + b"\0"
+
+
+def read_name(msg, pos):
+    """Return (name, position after it). Follows compression pointers safely."""
+    labels, end, jumps = [], None, 0
+    while True:
+        length = msg[pos]
+        if length & 0xC0 == 0xC0:
+            jumps += 1
+            if jumps > 20:
+                raise DnsError("bad reply: pointer loop")
+            end = end or pos + 2
+            pos = ((length & 0x3F) << 8) | msg[pos + 1]
+        elif length:
+            raw = msg[pos + 1:pos + 1 + length]
+            labels.append("".join(chr(b) if 33 <= b < 127 and b != 46 else "\\%03d" % b for b in raw))
+            if len(labels) > 127:
+                raise DnsError("bad reply: name too long")
+            pos += 1 + length
+        else:
+            return ".".join(labels) or ".", end or pos + 1
+
+
+def value(msg, rtype, pos, length):
+    data = msg[pos:pos + length]
+    if rtype in (1, 28):
+        return str(ipaddress.ip_address(data))
+    if rtype in (2, 5, 12):
+        return read_name(msg, pos)[0]
+    if rtype == 15:
+        return "%d %s" % (struct.unpack("!H", data[:2])[0], read_name(msg, pos + 2)[0])
+    if rtype == 16:
+        parts, i = [], 0
+        while i < len(data):
+            parts.append(data[i + 1:i + 1 + data[i]])
+            i += 1 + data[i]
+        text = b"".join(parts).decode("utf-8", "replace")
+        return "".join(c if c.isprintable() else repr(c)[1:-1] for c in text)
+    if rtype == 6:
+        mname, p = read_name(msg, pos)
+        rname, p = read_name(msg, p)
+        return "%s %s %d %d %d %d %d" % ((mname, rname) + struct.unpack("!5I", msg[p:p + 20]))
+    return data.hex()
+
+
+def parse(msg, ident, question):
+    rid, flags, qd, an = struct.unpack("!4H", msg[:8])
+    if rid != ident or not flags & 0x8000 or qd != 1:
+        raise DnsError("unexpected reply")
+    if msg[12:12 + len(question)].lower() != question.lower():
+        raise DnsError("reply is for a different question")
+    pos, records = 12 + len(question), []
+    for _ in range(an):
+        name, pos = read_name(msg, pos)
+        rtype, _cls, ttl, length = struct.unpack("!HHIH", msg[pos:pos + 10])
+        pos += 10
+        if pos + length > len(msg):
+            raise DnsError("bad reply: short record")
+        records.append({"name": name, "type": NAMES.get(rtype, str(rtype)), "ttl": ttl,
+                        "value": value(msg, rtype, pos, length)})
+        pos += length
+    return flags, records
+
+
+def exact(sock, n):
+    data = b""
+    while len(data) < n:
+        part = sock.recv(n - len(data))
+        if not part:
+            raise DnsError("connection closed early")
+        data += part
+    return data
+
+
+def query(name, rtype, server, port=53, timeout=3.0):
+    ident = secrets.randbits(16)
+    question = encode(name) + struct.pack("!HH", TYPES[rtype], 1)
+    packet = struct.pack("!6H", ident, 0x0100, 1, 0, 0, 0) + question
+    family = socket.AF_INET6 if ":" in server else socket.AF_INET
+    start = time.monotonic()
+    try:
+        with socket.socket(family, socket.SOCK_DGRAM) as s:
+            s.settimeout(timeout)
+            s.connect((server, port))
+            s.send(packet)
+            reply = s.recv(4096)
+        if len(reply) > 3 and reply[2] & 0x02:  # truncated: ask again over TCP
+            with socket.create_connection((server, port), timeout) as s:
+                s.sendall(struct.pack("!H", len(packet)) + packet)
+                reply = exact(s, struct.unpack("!H", exact(s, 2))[0])
+        flags, records = parse(reply, ident, question)
+    except (struct.error, IndexError, ValueError):
+        raise DnsError("bad reply")
+    except OSError as e:
+        raise DnsError(str(e) or "timed out")
+    code = flags & 0x0F
+    return {"server": server, "status": "OK" if not code else RCODES.get(code, str(code)),
+            "ms": round((time.monotonic() - start) * 1000), "records": records}
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(
+        prog="sa-dns", description="Look up DNS records. Default resolver: 1.1.1.1.",
+        epilog="Exit codes: 0 records found, 1 none/failed (or resolvers differ), 2 usage error.")
+    p.add_argument("name", help="domain name, or an IP address for reverse lookup")
+    p.add_argument("type", nargs="?", type=str.upper, choices=sorted(TYPES), help="default A (PTR for an IP)")
+    p.add_argument("-s", "--server", help="resolver IP address")
+    p.add_argument("--port", type=int, default=53)
+    p.add_argument("--timeout", type=float, default=3.0)
+    p.add_argument("--compare", action="store_true", help="ask " + ", ".join(PUBLIC))
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--version", action="version", version="sa-dns " + VERSION)
+    a = p.parse_args(argv)
+    if not 1 <= a.port <= 65535 or not 0 < a.timeout <= 60:
+        p.error("port must be 1-65535 and timeout 0-60 seconds")
+    name, rtype = a.name, a.type
+    try:
+        ip = ipaddress.ip_address(name)
+        if rtype in (None, "PTR"):
+            name, rtype = ip.reverse_pointer, "PTR"
+    except ValueError:
+        pass
+    rtype = rtype or "A"
+    servers = [a.server] if a.server else list(PUBLIC if a.compare else PUBLIC[:1])
+    for server in servers:
+        try:
+            ipaddress.ip_address(server)
+        except ValueError:
+            p.error("--server must be an IP address")
+    results = []
+    for server in servers:
+        try:
+            results.append(query(name, rtype, server, a.port, a.timeout))
+        except DnsError as e:
+            results.append({"server": server, "status": str(e), "ms": None, "records": []})
+    answers = {(r["status"], tuple(sorted(x["value"] for x in r["records"]))) for r in results}
+    if a.json:
+        print(json.dumps(results))
+    else:
+        for r in results:
+            print("; %s  %s%s" % (r["server"], r["status"], "" if r["ms"] is None else "  %d ms" % r["ms"]))
+            for x in r["records"]:
+                print("%s  %d  %s  %s" % (x["name"], x["ttl"], x["type"], x["value"]))
+        if len(results) > 1:
+            print("Resolvers agree." if len(answers) == 1 else
+                  "Resolvers differ (can be normal for large sites).")
+    good = all(r["status"] == "OK" and r["records"] for r in results)
+    return 0 if good and len(answers) == 1 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

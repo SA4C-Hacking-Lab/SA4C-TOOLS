@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": 1562,
+  "name": "semver-compatibility-checker",
+  "version": "0.1.0",
+  "category": "Programming Language & Development Tools",
+  "entrypoint": "semver_compatibility_checker:main",
+  "runtime": "python>=3.11",
+  "dependencies": []
+}

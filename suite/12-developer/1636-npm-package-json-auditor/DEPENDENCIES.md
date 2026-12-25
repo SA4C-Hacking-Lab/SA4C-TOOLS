@@ -1,0 +1,1 @@
+No third-party runtime dependencies. Requires Python 3.10 or newer.

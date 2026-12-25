@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1609,
+  "name": "maven-pom-dependency-auditor",
+  "language": "python",
+  "entrypoint": "maven_pom_dependency_auditor.py",
+  "description": "Audit direct Maven dependencies for duplicate coordinates and missing versions.",
+  "dependencies": []
+}

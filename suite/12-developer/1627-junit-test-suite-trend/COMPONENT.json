@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1627,
+  "name": "junit-test-suite-trend",
+  "language": "python",
+  "entrypoint": "python junit_test_suite_trend.py",
+  "description": "Compare JUnit XML test-suite durations and test counts between two CI runs.",
+  "dependencies": []
+}

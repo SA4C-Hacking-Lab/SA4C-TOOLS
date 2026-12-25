@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1598,
+  "name": "sqlite-foreign-key-auditor",
+  "language": "python",
+  "entrypoint": "sqlite_foreign_key_auditor.py",
+  "description": "Inspect SQLite foreign-key declarations and connection enforcement.",
+  "dependencies": []
+}

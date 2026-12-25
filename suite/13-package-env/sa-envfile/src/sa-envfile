@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""sa-envfile: check .env files without ever printing their values."""
+import argparse, json, os, re, stat, sys
+
+VERSION = "1.0.0"
+MAX_BYTES = 2 << 20
+KEY = re.compile(r"^(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)(\s*)=(.*)$")
+
+
+def safe(text):
+    return "".join(c if c.isprintable() else "?" for c in str(text))
+
+
+def read(path):
+    if path == "-":
+        data = sys.stdin.buffer.read(MAX_BYTES + 1)
+    else:
+        with open(path, "rb") as f:
+            data = f.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise ValueError("file is larger than 2 MB")
+    return data
+
+
+def parse(data):
+    """Return (entries, issues). Issues never contain values, only line numbers and key names."""
+    issues, entries, seen = [], [], {}
+
+    def add(level, code, line, message):
+        issues.append({"level": level, "code": code, "line": line, "message": message})
+
+    if data.startswith(b"\xef\xbb\xbf"):
+        add("warn", "bom", 1, "file starts with a byte-order mark; some tools will misread the first key")
+        data = data[3:]
+    if b"\r\n" in data:
+        add("warn", "crlf", 1, "Windows line endings (CRLF); values may end with a hidden carriage return")
+        data = data.replace(b"\r\n", b"\n")
+    try:
+        lines = data.decode("utf-8").split("\n")
+    except UnicodeDecodeError:
+        add("error", "encoding", 1, "file is not valid UTF-8")
+        lines = data.decode("utf-8", "replace").split("\n")
+    i = 0
+    while i < len(lines):
+        number, line = i + 1, lines[i]
+        i += 1
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        m = KEY.match(line.lstrip())
+        if not m:
+            add("error", "syntax", number, "not in KEY=VALUE form")
+            continue
+        key, space, rest = m.group(1), m.group(2), m.group(3)
+        if space or rest[:1] in (" ", "\t"):
+            add("warn", "space-around-equals", number, "space around '=' for %s; tools disagree about this" % key)
+        value = rest.lstrip()
+        quote = value[:1] if value[:1] in ("'", '"') else None
+        empty = False
+        if quote:
+            body, pos, closed, start = value[1:], 0, False, number
+            text = body
+            while True:
+                j = 0
+                while j < len(text):
+                    if text[j] == "\\" and quote == '"':
+                        j += 2
+                        continue
+                    if text[j] == quote:
+                        closed = True
+                        break
+                    j += 1
+                if closed:
+                    tail = text[j + 1:].strip()
+                    inner_empty = (j == 0 and body is text)
+                    if tail and not tail.startswith("#"):
+                        add("error", "after-quote", number, "text after the closing quote for %s" % key)
+                    empty = inner_empty
+                    break
+                if i >= len(lines):
+                    add("error", "unclosed-quote", start, "quote opened for %s is never closed" % key)
+                    break
+                text = lines[i]
+                i += 1
+                number += 1
+        else:
+            plain = re.split(r"\s+#", value, maxsplit=1)[0]
+            empty = plain.strip() == ""
+            if plain != plain.rstrip() and not empty:
+                add("warn", "trailing-space", number, "trailing spaces after the value of %s" % key)
+            plain = plain.strip()
+            if re.search(r"\s", plain):
+                add("warn", "unquoted-space", number, "value of %s has spaces; quote it if a shell also reads this file" % key)
+            if "$(" in plain or "`" in plain:
+                add("warn", "command-substitution", number, "value of %s has $( or `; a shell that loads this file would run it" % key)
+        line_no = start if quote else number
+        if key in seen:
+            add("warn", "duplicate", line_no, "%s is already set on line %d; later values usually win" % (key, seen[key]))
+        seen.setdefault(key, line_no)
+        if empty:
+            add("info", "empty-value", line_no, "%s has no value" % key)
+        entries.append({"key": key, "line": line_no, "empty": empty, "value": value})
+    return entries, issues
+
+
+def values_of(entries):
+    return {e["key"]: e["value"] for e in entries}
+
+
+def file_mode_issue(path):
+    if path == "-" or os.path.basename(path).lower().endswith((".example", ".sample", ".template")):
+        return []  # templates are meant to be shared
+    mode = os.stat(path).st_mode
+    if mode & (stat.S_IRWXG | stat.S_IRWXO):
+        return [{"level": "warn", "code": "permissions", "line": 0,
+                 "message": "file can be read by other users (mode %o); try chmod 600" % (mode & 0o777)}]
+    return []
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(
+        prog="sa-envfile", description="Check .env files. Values are never printed.",
+        epilog="Exit codes: 0 no errors or warnings, 1 errors or warnings found, 2 a file could not be read.")
+    p.add_argument("--version", action="version", version="sa-envfile " + VERSION)
+    sub = p.add_subparsers(dest="command", required=True)
+    c = sub.add_parser("check", help="find mistakes; optionally compare with an example file")
+    c.add_argument("file")
+    c.add_argument("--example", metavar="FILE", help="a template such as .env.example")
+    c.add_argument("--json", action="store_true")
+    sub.add_parser("keys", help="list key names").add_argument("file")
+    d = sub.add_parser("diff", help="compare two files by key; says which values differ, never what they are")
+    d.add_argument("a")
+    d.add_argument("b")
+    sub.add_parser("mask", help="print KEY=*** lines that are safe to share").add_argument("file")
+    a = p.parse_args(argv)
+    try:
+        if a.command == "diff":
+            ea, _ = parse(read(a.a))
+            eb, _ = parse(read(a.b))
+            va, vb = values_of(ea), values_of(eb)
+            for key in sorted(set(va) - set(vb)):
+                print("only in %s: %s" % (safe(a.a), safe(key)))
+            for key in sorted(set(vb) - set(va)):
+                print("only in %s: %s" % (safe(a.b), safe(key)))
+            for key in sorted(k for k in set(va) & set(vb) if va[k] != vb[k]):
+                print("different value: " + safe(key))
+            return 0
+        entries, issues = parse(read(a.file))
+        if a.command == "keys":
+            for e in entries:
+                print(safe(e["key"]))
+            return 0
+        if a.command == "mask":
+            for e in entries:
+                print("%s=%s" % (safe(e["key"]), "" if e["empty"] else "***"))
+            return 0
+        issues += file_mode_issue(a.file)
+        if a.example:
+            ex, _ = parse(read(a.example))
+            mine, theirs = values_of(entries), values_of(ex)
+            for key in sorted(set(theirs) - set(mine)):
+                issues.append({"level": "error", "code": "missing-key", "line": 0, "message": "%s is in the example but not in the file" % key})
+            for key in sorted(set(mine) - set(theirs)):
+                issues.append({"level": "warn", "code": "extra-key", "line": 0, "message": "%s is not in the example" % key})
+    except (OSError, ValueError) as e:
+        print("sa-envfile: %s" % safe(e), file=sys.stderr)
+        return 2
+    issues.sort(key=lambda i: (i["line"], i["code"]))
+    if a.json:
+        print(json.dumps({"keys": [e["key"] for e in entries], "issues": issues}))
+    else:
+        for i in issues:
+            print("%s%s: %s: %s" % (safe(a.file), ":%d" % i["line"] if i["line"] else "", i["level"], safe(i["message"])))
+        print("%d key(s), %d issue(s)" % (len(entries), len([i for i in issues if i["level"] != "info"])))
+    return 1 if any(i["level"] in ("error", "warn") for i in issues) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

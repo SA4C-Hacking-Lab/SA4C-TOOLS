@@ -1,0 +1,32 @@
+{
+  "package_id": 1539,
+  "name": "backup-manifest-verifier",
+  "stable_identifier": "org.sa4c.portfolio-b.backup-manifest-verifier",
+  "version": "0.1.0",
+  "category": "Cloud & DevOps Applications",
+  "description": "Verify files against a SHA-256 manifest and report missing, mismatched and unlisted files without modifying backups.",
+  "license": "MIT",
+  "dependencies": [],
+  "architecture_compatibility": [
+    "any"
+  ],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "installation_metadata": {
+    "format_status": "PROVISIONAL"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m backup_manifest_verifier",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

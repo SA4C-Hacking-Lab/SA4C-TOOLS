@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""sa-csv2db: load a CSV file into a new SQLite database."""
+import argparse, csv, os, signal, sqlite3, sys
+
+VERSION = "1.0.0"
+
+
+def quote(name):
+    if "\0" in name:
+        raise ValueError("NUL in a column or table name")
+    return '"%s"' % name.replace('"', '""')
+
+
+def load(source, target, table, delimiter):
+    with open(source, encoding="utf-8-sig", newline="") as f:
+        reader = csv.reader(f, delimiter=delimiter, strict=True)
+        header = next(reader, None)
+        if not header or any(not h.strip() for h in header) or len({h.lower() for h in header}) != len(header):
+            raise ValueError("the first row needs non-empty, different column names")
+        os.close(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        db = None
+        try:
+            db = sqlite3.connect(target)
+            db.execute("CREATE TABLE %s (%s)" % (quote(table), ", ".join(quote(h) + " TEXT" for h in header)))
+            insert = "INSERT INTO %s VALUES (%s)" % (quote(table), ",".join("?" * len(header)))
+            count = 0
+            for row in reader:
+                if not row:
+                    continue
+                if len(row) != len(header):
+                    raise ValueError("line %d has %d fields, expected %d" % (reader.line_num, len(row), len(header)))
+                db.execute(insert, row)
+                count += 1
+            db.commit()
+            db.close()
+            return count
+        except BaseException:
+            if db:
+                db.close()
+            os.unlink(target)
+            raise
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-csv2db", description="All values are stored as text; an existing database is never touched.")
+    p.add_argument("--version", action="version", version="sa-csv2db " + VERSION)
+    p.add_argument("csv")
+    p.add_argument("db")
+    p.add_argument("-t", "--table", default="data")
+    p.add_argument("-d", "--delimiter", default=",")
+    a = p.parse_args(argv)
+    if len(a.delimiter) != 1:
+        p.error("delimiter must be one character")
+    try:
+        print("%d row(s) into %s" % (load(a.csv, a.db, a.table, a.delimiter), a.db))
+        return 0
+    except (ValueError, csv.Error, sqlite3.Error, TypeError) as e:
+        print("sa-csv2db: %s" % e, file=sys.stderr)
+        return 1
+    except OSError as e:
+        print("sa-csv2db: %s" % e, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

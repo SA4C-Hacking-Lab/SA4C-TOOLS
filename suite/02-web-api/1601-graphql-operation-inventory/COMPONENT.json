@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1601,
+  "name": "graphql-operation-inventory",
+  "language": "python",
+  "entrypoint": "graphql_operation_inventory.py",
+  "description": "Inventory named GraphQL operations and detect duplicate operation names.",
+  "dependencies": []
+}

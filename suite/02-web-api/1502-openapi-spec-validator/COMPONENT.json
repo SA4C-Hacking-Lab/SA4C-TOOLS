@@ -1,0 +1,33 @@
+{
+  "package_id": 1502,
+  "name": "openapi-spec-validator",
+  "stable_identifier": "org.sa4c.portfolio-b.openapi-spec-validator",
+  "version": "0.1.0",
+  "category": "Web Development & API Engineering",
+  "description": "Validate core OpenAPI document structure, operation identifiers, HTTP methods, and response declarations in JSON documents.",
+  "license": "MIT",
+  "dependencies": [],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "architecture_compatibility": [
+    "any"
+  ],
+  "installation_metadata": {
+    "format_status": "PROVISIONAL",
+    "manager": "Portfolio A manager contract pending"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m openapi_spec_validator",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""sa-passgen: random passwords from the system's secure source."""
+import argparse, math, secrets, signal, string, sys
+
+VERSION = "1.0.0"
+AMBIGUOUS = set("Il1O0o")
+SYMBOLS = "!@#$%^&*()-_=+[]{}:,.?"
+
+
+def groups(symbols, clear):
+    sets = [string.ascii_lowercase, string.ascii_uppercase, string.digits] + ([SYMBOLS] if symbols else [])
+    return ["".join(c for c in s if not (clear and c in AMBIGUOUS)) for s in sets]
+
+
+def generate(length, sets):
+    pool = "".join(sets)
+    while True:  # redraw until every group appears, which keeps the choice uniform
+        word = "".join(secrets.choice(pool) for _ in range(length))
+        if all(any(c in s for c in word) for s in sets):
+            return word
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-passgen", description="Passwords are printed, never stored.")
+    p.add_argument("--version", action="version", version="sa-passgen " + VERSION)
+    p.add_argument("-l", "--length", type=int, default=20)
+    p.add_argument("-c", "--count", type=int, default=1)
+    p.add_argument("--no-symbols", action="store_true")
+    p.add_argument("--clear", action="store_true", help="skip look-alike characters")
+    a = p.parse_args(argv)
+    if not 8 <= a.length <= 256 or not 1 <= a.count <= 100:
+        p.error("length 8-256, count 1-100")
+    sets = groups(not a.no_symbols, a.clear)
+    for _ in range(a.count):
+        print(generate(a.length, sets))
+    print("about %d bits each" % (a.length * math.log2(len("".join(sets)))), file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

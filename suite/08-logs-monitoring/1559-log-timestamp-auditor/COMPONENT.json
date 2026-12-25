@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": 1559,
+  "name": "log-timestamp-auditor",
+  "version": "0.1.0",
+  "category": "Data Engineering",
+  "entrypoint": "log_timestamp_auditor:main",
+  "runtime": "python>=3.11",
+  "dependencies": []
+}

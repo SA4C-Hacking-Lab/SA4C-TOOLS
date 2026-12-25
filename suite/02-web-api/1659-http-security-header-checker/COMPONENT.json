@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": 1659,
+  "name": "http-security-header-checker",
+  "title": "HTTP security header checker",
+  "description": "Evaluate a supplied HTTP response header dump for common browser security headers.",
+  "category": "defensive-development-tooling",
+  "language": "Python",
+  "entrypoint": "python -m http_security_header_checker",
+  "status": "provisional",
+  "integration": "Portfolio B; validate against Portfolio A registry/schema before integration",
+  "capabilities": [
+    "HSTS presence",
+    "CSP presence",
+    "MIME-sniffing protection presence",
+    "Referrer and Permissions policy presence"
+  ],
+  "limitations": "Checks header presence only. It does not fetch URLs, assess directive quality, validate TLS, or account for reverse-proxy behavior."
+}

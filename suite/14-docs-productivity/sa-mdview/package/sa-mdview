@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""sa-mdview: read Markdown comfortably in a terminal."""
+import argparse, os, re, shutil, signal, sys, textwrap
+
+VERSION = "1.0.0"
+
+
+def safe(s):
+    return "".join(c if c.isprintable() or c in "\t\u200c\u200d" else "?" for c in s)
+
+
+def render(text, width, color):
+    def style(code, s):
+        return "\x1b[%sm%s\x1b[0m" % (code, s) if color else s
+
+    def inline(s):
+        s = re.sub(r"!?\[([^\]]*)\]\(([^)\s]+)\)", r"\1 <\2>", s)
+        s = re.sub(r"\*\*([^*]+)\*\*", r"\1", s)
+        return s.replace("`", "")
+
+    out, code = [], False
+    for line in text.split("\n"):
+        line = safe(line.rstrip("\r"))
+        if line.lstrip().startswith(("```", "~~~")):
+            code = not code
+            continue
+        if code:
+            out.append(style("36", "    " + line))
+            continue
+        head = re.match(r"(#{1,6})\s+(.*)", line)
+        item = re.match(r"(\s*)([-*+]|\d+\.)\s+(.*)", line)
+        if head:
+            title = inline(head.group(2))
+            out.append(style("1", title))
+            if len(head.group(1)) <= 2:
+                out.append(("=" if len(head.group(1)) == 1 else "-") * min(width, max(len(title), 3)))
+        elif re.match(r"\s*([-*_])(\s*\1){2,}\s*\Z", line):
+            out.append("-" * width)
+        elif item:
+            mark = "•" if item.group(2) in "-*+" else item.group(2)
+            first = item.group(1) + mark + " "
+            out += textwrap.wrap(inline(item.group(3)), width, initial_indent=first, subsequent_indent=" " * len(first)) or [first]
+        elif line.startswith(">"):
+            out += textwrap.wrap(inline(line.lstrip("> ")), width, initial_indent="| ", subsequent_indent="| ") or ["|"]
+        elif line.startswith(("|", "    ")):
+            out.append(line)
+        else:
+            out += textwrap.wrap(inline(line), width) or [""]
+    return "\n".join(out).rstrip() + "\n"
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-mdview", description="Render Markdown as plain readable text.")
+    p.add_argument("--version", action="version", version="sa-mdview " + VERSION)
+    p.add_argument("file", nargs="?", default="-")
+    p.add_argument("-w", "--width", type=int)
+    p.add_argument("--no-color", action="store_true")
+    a = p.parse_args(argv)
+    width = a.width if a.width is not None else min(shutil.get_terminal_size().columns, 100)
+    if width < 20:
+        p.error("width must be 20 or more")
+    try:
+        data = sys.stdin.buffer.read() if a.file == "-" else open(a.file, "rb").read(5 << 20)
+        color = not a.no_color and sys.stdout.isatty() and "NO_COLOR" not in os.environ
+        sys.stdout.buffer.write(render(data.decode("utf-8-sig"), width, color).encode("utf-8"))
+        return 0
+    except (OSError, UnicodeDecodeError) as e:
+        print("sa-mdview: %s" % e, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

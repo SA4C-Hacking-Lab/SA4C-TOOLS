@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""sa-linkcheck: find broken links in your own site."""
+import argparse, os, signal, sys, urllib.error, urllib.parse, urllib.request
+from html.parser import HTMLParser
+
+VERSION = "1.0.0"
+
+
+class Links(HTMLParser):
+    def __init__(self, text):
+        super().__init__()
+        self.links, self.ids = [], set()
+        self.feed(text)
+
+    def handle_starttag(self, tag, attrs):
+        for k, v in attrs:
+            if k in ("href", "src") and v:
+                self.links.append(v.strip())
+            if k == "id" or (k == "name" and tag == "a"):
+                self.ids.add(v)
+
+
+def parse(path):
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return Links(f.read(5 << 20))
+
+
+def check_folder(root):
+    root = os.path.realpath(root)
+    broken, checked = [], 0
+    for base, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in (".git", "node_modules"))
+        for f in sorted(files):
+            if not f.endswith((".html", ".htm")):
+                continue
+            page = os.path.join(base, f)
+            for link in parse(page).links:
+                u = urllib.parse.urlsplit(link)
+                if u.scheme or u.netloc:
+                    continue  # external links are not fetched
+                checked += 1
+                path = urllib.parse.unquote(u.path)
+                if not path:
+                    target = page
+                else:
+                    target = os.path.normpath(os.path.join(root if path.startswith("/") else base, path.lstrip("/")))
+                if os.path.isdir(target):
+                    target = os.path.join(target, "index.html")
+                inside = os.path.realpath(target).startswith(root + os.sep)
+                good = inside and os.path.isfile(target)
+                if good and u.fragment and target.endswith((".html", ".htm")):
+                    good = urllib.parse.unquote(u.fragment) in parse(target).ids
+                if not good:
+                    broken.append((os.path.relpath(page, root), link))
+    return checked, broken
+
+
+def check_url(start, limit, timeout):
+    origin = urllib.parse.urlsplit(start)[:2]
+    queue, seen, broken, checked = [(start, start)], {start}, [], 0
+    while queue and checked < limit:
+        url, source = queue.pop(0)
+        checked += 1
+        try:
+            with urllib.request.urlopen(url, timeout=timeout) as r:
+                if urllib.parse.urlsplit(r.url)[:2] != origin or r.headers.get_content_type() != "text/html":
+                    continue
+                page, base = Links(r.read(5 << 20).decode("utf-8", "replace")), r.url
+        except (OSError, ValueError) as e:
+            broken.append((source, "%s (%s)" % (url, getattr(e, "code", None) or getattr(e, "reason", e))))
+            continue
+        for link in page.links:
+            full = urllib.parse.urldefrag(urllib.parse.urljoin(base, link))[0]
+            if urllib.parse.urlsplit(full)[:2] == origin and full not in seen:
+                seen.add(full)
+                queue.append((full, url))
+    return checked, broken
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-linkcheck", description="A local folder, or a URL of your own site (same origin only).")
+    p.add_argument("--version", action="version", version="sa-linkcheck " + VERSION)
+    p.add_argument("target")
+    p.add_argument("-m", "--max", type=int, default=100, help="most URLs to fetch")
+    p.add_argument("-t", "--timeout", type=float, default=10)
+    a = p.parse_args(argv)
+    if a.target.startswith(("http://", "https://")):
+        checked, broken = check_url(a.target, a.max, a.timeout)
+    elif os.path.isdir(a.target):
+        checked, broken = check_folder(a.target)
+    else:
+        print("sa-linkcheck: give a folder or an http(s) URL", file=sys.stderr)
+        return 2
+    for source, link in broken:
+        print("broken: %s -> %s" % (source, "".join(c if c.isprintable() else "?" for c in link)))
+    print("%d checked, %d broken" % (checked, len(broken)))
+    return 1 if broken else 0
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

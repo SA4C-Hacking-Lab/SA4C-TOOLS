@@ -1,0 +1,32 @@
+{
+  "package_id": 1527,
+  "name": "log-redactor",
+  "stable_identifier": "org.sa4c.portfolio-b.log-redactor",
+  "version": "0.1.0",
+  "category": "System Administration & Infrastructure Operations",
+  "description": "Redact common credential patterns from text logs before sharing, with configurable replacement marker and no network access.",
+  "license": "MIT",
+  "dependencies": [],
+  "architecture_compatibility": [
+    "any"
+  ],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "installation_metadata": {
+    "format_status": "PROVISIONAL"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m log_redactor",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "package_id": 1540,
+  "name": "docker-context-auditor",
+  "stable_identifier": "org.sa4c.portfolio-b.docker-context-auditor",
+  "version": "0.1.0",
+  "category": "Cloud & DevOps Applications",
+  "description": "Review a Docker build context and .dockerignore rules for likely secret, credential and bulky-directory exposure.",
+  "license": "MIT",
+  "dependencies": [],
+  "architecture_compatibility": [
+    "any"
+  ],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "installation_metadata": {
+    "format_status": "PROVISIONAL"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m docker_context_auditor",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

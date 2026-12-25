@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""sa-git-clean: delete local branches already merged, preview first."""
+import argparse, signal, subprocess, sys
+
+VERSION = "1.0.0"
+KEEP = {"main", "master", "develop"}
+
+
+def git(repo, *args):
+    r = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, errors="replace")
+    if r.returncode:
+        raise RuntimeError(r.stderr.strip() or "git failed")
+    return r.stdout
+
+
+def merged(repo, base, keep):
+    fmt = "%(refname:short)%09%(objectname:short)%09%(worktreepath)%09%(HEAD)"
+    out = []
+    for line in git(repo, "for-each-ref", "--merged", base, "--format=" + fmt, "refs/heads").splitlines():
+        name, sha, worktree, head = line.split("\t")
+        if name not in KEEP | keep | {base} and not worktree and head != "*":
+            out.append((name, sha))
+    return out
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-git-clean", description="Local branches only; nothing is deleted without --apply.")
+    p.add_argument("--version", action="version", version="sa-git-clean " + VERSION)
+    p.add_argument("repo", nargs="?", default=".")
+    p.add_argument("--base", help="merged into this branch (default: current)")
+    p.add_argument("--keep", action="append", default=[])
+    p.add_argument("--apply", action="store_true")
+    a = p.parse_args(argv)
+    try:
+        base = a.base or git(a.repo, "symbolic-ref", "--short", "HEAD").strip()
+        git(a.repo, "rev-parse", "--verify", "--quiet", "--end-of-options", base + "^{commit}")
+        branches = merged(a.repo, base, set(a.keep))
+        for name, sha in branches:
+            if a.apply:
+                # -D is safe here: "merged into base" was just checked, and -d would test against HEAD instead
+                git(a.repo, "branch", "-D", "--", name)
+                print("deleted %s (restore: git branch %s %s)" % (name, name, sha))
+            else:
+                print("merged into %s: %s %s" % (base, name, sha))
+        print("%d branch(es)%s" % (len(branches), "" if a.apply else "; use --apply to delete"))
+        return 0
+    except (RuntimeError, OSError) as e:
+        print("sa-git-clean: %s" % e, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

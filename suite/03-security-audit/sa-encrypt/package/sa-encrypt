@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""sa-encrypt: password encryption of files, done by GnuPG."""
+import argparse, getpass, os, shutil, signal, subprocess, sys, tempfile
+
+VERSION = "1.0.0"
+
+
+def gpg(mode, source, target, password):
+    if os.path.lexists(target):
+        raise OSError("output already exists: %s" % target)
+    with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(target))) as work:
+        part = os.path.join(work, "out")
+        cmd = ["gpg", "--homedir", home, "--batch", "--quiet", "--no-symkey-cache", "--pinentry-mode", "loopback", "--passphrase-fd", "0"]
+        cmd += ["--cipher-algo", "AES256", "--s2k-digest-algo", "SHA512", "--s2k-count", "65011712", "--symmetric"] if mode == "enc" else ["--decrypt"]
+        try:
+            r = subprocess.run(cmd + ["--output", part, "--", os.path.abspath(source)], input=(password + "\n").encode(), capture_output=True)
+        finally:
+            if shutil.which("gpgconf"):
+                subprocess.run(["gpgconf", "--homedir", home, "--kill", "all"], capture_output=True)
+        if r.returncode:  # nothing partial or unauthenticated is left behind
+            raise ValueError("wrong password, damaged file, or gpg error")
+        os.chmod(part, 0o600)
+        os.link(part, target)  # fails rather than overwrite
+
+
+def ask(confirm, path):
+    if path:
+        with open(path, encoding="utf-8") as f:
+            password = f.readline().rstrip("\r\n")
+    else:
+        password = getpass.getpass("Password: ")
+        if confirm and getpass.getpass("Again: ") != password:
+            raise ValueError("passwords differ")
+    if len(password) < (8 if confirm else 1):
+        raise ValueError("password must be at least 8 characters")
+    return password
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-encrypt", description="A lost password cannot be recovered. The original is kept.")
+    p.add_argument("--version", action="version", version="sa-encrypt " + VERSION)
+    p.add_argument("mode", choices=["enc", "dec"])
+    p.add_argument("file")
+    p.add_argument("-o", "--output")
+    p.add_argument("--password-file", help="first line is the password")
+    a = p.parse_args(argv)
+    target = a.output or (a.file + ".gpg" if a.mode == "enc" else a.file[:-4] if a.file.endswith(".gpg") else "")
+    if not target:
+        p.error("give -o for a file not ending in .gpg")
+    try:
+        if not os.path.isfile(a.file):
+            raise OSError("no such file: %s" % a.file)
+        gpg(a.mode, a.file, target, ask(a.mode == "enc", a.password_file))
+        print(target)
+        return 0
+    except ValueError as e:
+        print("sa-encrypt: %s" % e, file=sys.stderr)
+        return 1
+    except (OSError, EOFError) as e:
+        print("sa-encrypt: %s" % e, file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

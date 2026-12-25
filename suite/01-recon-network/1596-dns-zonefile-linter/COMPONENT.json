@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1596,
+  "name": "dns-zonefile-linter",
+  "language": "python",
+  "entrypoint": "dns_zonefile_linter.py",
+  "description": "Run basic structural checks on DNS zone records.",
+  "dependencies": []
+}

@@ -1,0 +1,1222 @@
+{
+ "total": 100,
+ "tools": [
+  {
+   "id": "T001",
+   "name": "sa-unpack",
+   "version": "1.0.0",
+   "category": "Archive & Backup",
+   "purpose": "zip/tar নিরাপদে যাচাই ও খোলা",
+   "examples": [
+    "sa-unpack list    project.zip",
+    "sa-unpack check   project.tar.gz",
+    "sa-unpack extract project.zip -d myproject",
+    "sa-unpack --help"
+   ]
+  },
+  {
+   "id": "T002",
+   "name": "sa-pack",
+   "version": "1.0.0",
+   "category": "Archive & Backup",
+   "purpose": "ignore নিয়মসহ reproducible archive তৈরি",
+   "examples": [
+    "sa-pack myproject myproject.zip",
+    "sa-pack myproject out.tar.gz -x '*.log'",
+    "sa-pack --help"
+   ]
+  },
+  {
+   "id": "T003",
+   "name": "sa-dupes",
+   "version": "1.0.0",
+   "category": "Files & Storage",
+   "purpose": "duplicate ফাইল খোঁজা (read-only)",
+   "examples": [
+    "sa-dupes",
+    "sa-dupes ~/storage/downloads -m 1048576",
+    "sa-dupes project photos -x .git --json",
+    "sa-dupes --help"
+   ]
+  },
+  {
+   "id": "T004",
+   "name": "sa-du",
+   "version": "1.0.0",
+   "category": "Files & Storage",
+   "purpose": "কোন folder কত জায়গা নিচ্ছে",
+   "examples": [
+    "sa-du",
+    "sa-du ~/storage/downloads -n 30",
+    "sa-du . --apparent --json",
+    "sa-du --help"
+   ]
+  },
+  {
+   "id": "T005",
+   "name": "sa-trash",
+   "version": "1.0.0",
+   "category": "Files & Storage",
+   "purpose": "ফেরানো যায় এমন delete",
+   "examples": [
+    "sa-trash put old.txt myfolder",
+    "sa-trash list",
+    "sa-trash restore <id> [--to newpath]",
+    "sa-trash empty --older 30          # শুধু দেখায়",
+    "sa-trash empty --older 30 --yes    # স্থায়ীভাবে মোছে",
+    "sa-trash --help"
+   ]
+  },
+  {
+   "id": "T006",
+   "name": "sa-csv",
+   "version": "1.0.0",
+   "category": "Text & Data",
+   "purpose": "CSV বাছাই, sort ও summary",
+   "examples": [
+    "sa-csv data.csv --names",
+    "sa-csv data.csv -w city=Dhaka -s age -r -n 10 -c name,age",
+    "sa-csv data.tsv -d tab --stats price",
+    "sa-csv data.csv -w name~kar > result.csv",
+    "sa-csv --help"
+   ]
+  },
+  {
+   "id": "T007",
+   "name": "sa-yaml",
+   "version": "1.0.0",
+   "category": "Text & Data",
+   "purpose": "YAML যাচাই ও রূপান্তর",
+   "examples": [
+    "sa-yaml check compose.yml ci.yml",
+    "sa-yaml fmt config.yml > new.yml",
+    "sa-yaml to-json config.yml",
+    "sa-yaml from-json data.json",
+    "sa-yaml --help"
+   ]
+  },
+  {
+   "id": "T008",
+   "name": "sa-sysinfo",
+   "version": "1.0.0",
+   "category": "System & Process",
+   "purpose": "CPU, memory, storage-এর এক পাতার রিপোর্ট",
+   "examples": [
+    "sa-sysinfo",
+    "sa-sysinfo ~ /sdcard",
+    "sa-sysinfo --json",
+    "sa-sysinfo --help"
+   ]
+  },
+  {
+   "id": "T009",
+   "name": "sa-ports",
+   "version": "1.0.0",
+   "category": "System & Process",
+   "purpose": "নিজের শোনা port ও সম্ভাব্য process",
+   "examples": [
+    "sa-ports",
+    "sa-ports --probe 8000-8100",
+    "sa-ports --json",
+    "sa-ports --help"
+   ]
+  },
+  {
+   "id": "T010",
+   "name": "sa-ps",
+   "version": "1.0.0",
+   "category": "System & Process",
+   "purpose": "সহজ process তালিকা ও খোঁজা",
+   "examples": [
+    "sa-ps",
+    "sa-ps python",
+    "sa-ps -s cpu -n 10",
+    "sa-ps --full server",
+    "sa-ps --help"
+   ]
+  },
+  {
+   "id": "T011",
+   "name": "sa-netcheck",
+   "version": "1.0.0",
+   "category": "Network & DNS",
+   "purpose": "connectivity ধাপে ধাপে নির্ণয়",
+   "examples": [
+    "sa-netcheck",
+    "sa-netcheck github.com",
+    "sa-netcheck --json",
+    "sa-netcheck --help"
+   ]
+  },
+  {
+   "id": "T012",
+   "name": "sa-dns",
+   "version": "1.0.0",
+   "category": "Network & DNS",
+   "purpose": "DNS record দেখা ও resolver তুলনা",
+   "examples": [
+    "sa-dns example.com",
+    "sa-dns example.com MX",
+    "sa-dns 1.1.1.1",
+    "sa-dns example.com --compare",
+    "sa-dns example.com -s 8.8.8.8 --json",
+    "sa-dns --help"
+   ]
+  },
+  {
+   "id": "T013",
+   "name": "sa-fetch",
+   "version": "1.0.0",
+   "category": "Network & DNS",
+   "purpose": "resume ও checksum সহ download",
+   "examples": [
+    "sa-fetch https://example.com/file.zip",
+    "sa-fetch URL -o name.zip --sha256 <64 hex>",
+    "sa-fetch --help"
+   ]
+  },
+  {
+   "id": "T014",
+   "name": "sa-serve",
+   "version": "1.0.0",
+   "category": "Web & API",
+   "purpose": "localhost static server",
+   "examples": [
+    "sa-serve                     # http://127.0.0.1:8000/",
+    "sa-serve mysite -p 9000",
+    "sa-serve mysite --lan",
+    "sa-serve --help"
+   ]
+  },
+  {
+   "id": "T015",
+   "name": "sa-api",
+   "version": "1.0.0",
+   "category": "Web & API",
+   "purpose": "অনুমোদিত API test ও collection",
+   "examples": [
+    "sa-api https://api.example.com/users -i",
+    "sa-api URL -X PUT -j @body.json -H 'X-Id: 1'",
+    "export SA_API_TOKEN=...; sa-api --run tests.json",
+    "sa-api --help"
+   ]
+  },
+  {
+   "id": "T016",
+   "name": "sa-venv",
+   "version": "1.0.0",
+   "category": "Developer: Python & Shell",
+   "purpose": "Python virtualenv সহজে পরিচালনা",
+   "examples": [
+    "sa-venv create web",
+    "sa-venv run web pip install requests",
+    "sa-venv run web python app.py",
+    ". \"$(sa-venv path web)/bin/activate\"",
+    "sa-venv list",
+    "sa-venv remove web --yes",
+    "sa-venv --help"
+   ]
+  },
+  {
+   "id": "T017",
+   "name": "sa-pycheck",
+   "version": "1.0.0",
+   "category": "Developer: Python & Shell",
+   "purpose": "syntax ও সাধারণ ভুল যাচাই",
+   "examples": [
+    "sa-pycheck",
+    "sa-pycheck app.py src/",
+    "sa-pycheck . --syntax-only",
+    "sa-pycheck --help"
+   ]
+  },
+  {
+   "id": "T018",
+   "name": "sa-new",
+   "version": "1.0.0",
+   "category": "Developer: Python & Shell",
+   "purpose": "template থেকে project তৈরি",
+   "examples": [
+    "sa-new python myapp",
+    "sa-new web mysite",
+    "sa-new bash mytool",
+    "sa-new python myapp -d ~/projects",
+    "sa-new --help"
+   ]
+  },
+  {
+   "id": "T019",
+   "name": "sa-shlint",
+   "version": "1.0.0",
+   "category": "Developer: Python & Shell",
+   "purpose": "shell script-এর ঝুঁকিপূর্ণ ভুল ধরা",
+   "examples": [
+    "sa-shlint",
+    "sa-shlint install.sh scripts/",
+    "sa-shlint --json .",
+    "sa-shlint --help"
+   ]
+  },
+  {
+   "id": "T020",
+   "name": "sa-git-doctor",
+   "version": "1.0.0",
+   "category": "Git",
+   "purpose": "repo-র সাধারণ সমস্যা নির্ণয়",
+   "examples": [
+    "sa-git-doctor",
+    "sa-git-doctor ~/projects/app --json",
+    "sa-git-doctor --help"
+   ]
+  },
+  {
+   "id": "T021",
+   "name": "sa-git-secrets",
+   "version": "1.0.0",
+   "category": "Git",
+   "purpose": "commit-এর আগে গোপন key ধরা",
+   "examples": [
+    "git add .",
+    "sa-git-secrets",
+    "sa-git-secrets --all              # সব tracked ফাইল",
+    "sa-git-secrets --install-hook     # প্রতি commit-এর আগে নিজে থেকে চলবে",
+    "sa-git-secrets --help"
+   ]
+  },
+  {
+   "id": "T022",
+   "name": "sa-sqlite",
+   "version": "1.0.0",
+   "category": "Database & Logs",
+   "purpose": "SQLite দেখা, query ও export",
+   "examples": [
+    "sa-sqlite app.db tables",
+    "sa-sqlite app.db schema users",
+    "sa-sqlite app.db show users -n 20",
+    "sa-sqlite app.db query 'SELECT name FROM users WHERE id > 5'",
+    "sa-sqlite app.db show users -f csv -o users.csv",
+    "sa-sqlite --help"
+   ]
+  },
+  {
+   "id": "T023",
+   "name": "sa-logscan",
+   "version": "1.0.0",
+   "category": "Database & Logs",
+   "purpose": "log-এর error সারাংশ",
+   "examples": [
+    "sa-logscan app.log",
+    "sa-logscan app.log old.log.gz -l error -n 10",
+    "sa-logscan app.log -g database",
+    "some-command 2>&1 | sa-logscan -",
+    "sa-logscan --help"
+   ]
+  },
+  {
+   "id": "T024",
+   "name": "sa-apk-info",
+   "version": "1.0.0",
+   "category": "Android Development",
+   "purpose": "APK-র manifest ও permission",
+   "examples": [
+    "sa-apk-info app.apk",
+    "sa-apk-info app.apk --json",
+    "sa-apk-info --help"
+   ]
+  },
+  {
+   "id": "T025",
+   "name": "sa-logcat",
+   "version": "1.0.0",
+   "category": "Android Development",
+   "purpose": "অনুমতি আছে এমন logcat filter",
+   "examples": [
+    "sa-logcat -p W                      # warning ও তার ওপরের",
+    "sa-logcat -t MyApp -t OkHttp -p D",
+    "sa-logcat --pid 1234 -g timeout",
+    "sa-logcat -f -p E                   # নতুন log চলতে থাকে, Ctrl+C-তে থামে",
+    "sa-logcat saved.log -p E -n 0",
+    "sa-logcat --help"
+   ]
+  },
+  {
+   "id": "T026",
+   "name": "sa-pkg-why",
+   "version": "1.0.0",
+   "category": "Package & Environment",
+   "purpose": "কোন package কেন installed",
+   "examples": [
+    "sa-pkg-why libssl3",
+    "sa-pkg-why python --json",
+    "sa-pkg-why --help"
+   ]
+  },
+  {
+   "id": "T027",
+   "name": "sa-deb-lint",
+   "version": "1.0.0",
+   "category": "Package & Environment",
+   "purpose": ".deb ও recipe যাচাই",
+   "examples": [
+    "sa-deb-lint package.deb",
+    "sa-deb-lint packages/*/build.sh",
+    "sa-deb-lint pkg.deb --prefix data/data/com.sa4c.liton/files/usr",
+    "sa-deb-lint debian-style.deb --no-prefix-check",
+    "sa-deb-lint --help"
+   ]
+  },
+  {
+   "id": "T028",
+   "name": "sa-envfile",
+   "version": "1.0.0",
+   "category": "Package & Environment",
+   "purpose": ".env যাচাই, মান গোপন রেখে",
+   "examples": [
+    "sa-envfile check .env",
+    "sa-envfile check .env --example .env.example",
+    "sa-envfile keys .env",
+    "sa-envfile diff .env .env.production      # কোন key নেই, কোনটির মান আলাদা; মান দেখায় না",
+    "sa-envfile mask .env > share-this.txt     # KEY=*** আকারে, অন্যকে দেখানোর জন্য",
+    "sa-envfile --help"
+   ]
+  },
+  {
+   "id": "T029",
+   "name": "sa-task",
+   "version": "1.0.0",
+   "category": "Automation & Docs",
+   "purpose": "project task runner",
+   "examples": [
+    "sa-task list",
+    "sa-task show test",
+    "sa-task run test",
+    "sa-task run test --dry-run",
+    "sa-task run test -- -k name      # বাড়তি argument শেষ command-এ নিরাপদে যোগ হয়",
+    "sa-task --file other.toml run test"
+   ]
+  },
+  {
+   "id": "T030",
+   "name": "sa-help",
+   "version": "1.0.0",
+   "category": "Automation & Docs",
+   "purpose": "সব SA4C টুলের offline খোঁজ ও help",
+   "examples": [
+    "sa-help",
+    "sa-help search csv",
+    "sa-help search git secret",
+    "sa-help show sa-yaml",
+    "sa-help --json search port",
+    "sa-help --help"
+   ]
+  },
+  {
+   "id": "T031",
+   "name": "sa-secret-scan",
+   "version": "1.0.0",
+   "category": "Security (নিজের system)",
+   "purpose": "folder-এ ভুলে রাখা key খোঁজা",
+   "examples": [
+    "sa-secret-scan",
+    "sa-secret-scan ~/projects/app",
+    "sa-secret-scan . --ignore '*.min.js' --json",
+    "sa-secret-scan . --write-baseline known.json     # এখনকার ফল \"জানা\" হিসেবে রাখো",
+    "sa-secret-scan . --baseline known.json           # কেবল নতুন ফল দেখাও",
+    "sa-secret-scan --help"
+   ]
+  },
+  {
+   "id": "T032",
+   "name": "sa-snapdir",
+   "version": "1.0.0",
+   "category": "Archive & Backup",
+   "purpose": "folder-এর incremental backup",
+   "examples": [
+    "sa-snapdir backup ~/project /sdcard/backups/project      # প্রথমবার পুরোটা, পরে শুধু বদলানো অংশ",
+    "sa-snapdir list /sdcard/backups/project",
+    "sa-snapdir show /sdcard/backups/project latest",
+    "sa-snapdir restore /sdcard/backups/project latest ~/project-restored",
+    "sa-snapdir restore DEST 20261218-103000 NEW --path src/main.py",
+    "sa-snapdir verify DEST",
+    "sa-snapdir prune DEST --keep 5           # শুধু দেখায়",
+    "sa-snapdir prune DEST --keep 5 --yes     # পুরোনো snapshot ও অপ্রয়োজনীয় ডেটা মোছে"
+   ]
+  },
+  {
+   "id": "T033",
+   "name": "sa-restore-check",
+   "version": "1.0.0",
+   "category": "Archive & Backup",
+   "purpose": "backup verify ও পরীক্ষামূলক restore",
+   "examples": [
+    "sa-restore-check /sdcard/backups/project                 # সর্বশেষ snapshot",
+    "sa-restore-check DEST -s all                             # সব snapshot",
+    "sa-restore-check DEST --sample 20 --no-restore           # দ্রুত নমুনা-পরীক্ষা",
+    "sa-restore-check DEST --against ~/project                # backup-এর পর কী বদলেছে",
+    "sa-restore-check DEST --tmp-dir /sdcard/tmp --json",
+    "sa-restore-check --help"
+   ]
+  },
+  {
+   "id": "T034",
+   "name": "sa-rename",
+   "version": "1.0.0",
+   "category": "Files & Storage",
+   "purpose": "preview ও undo সহ bulk rename",
+   "examples": [
+    "sa-rename ~/photos --spaces --lower                    # শুধু দেখায়",
+    "sa-rename ~/photos --spaces --lower --apply            # করে",
+    "sa-rename ~/photos --undo                              # ফিরিয়ে আনে",
+    "sa-rename . --replace \"IMG_\" \"ছবি_\" --match \"*.jpg\" --apply",
+    "sa-rename . --regex \"(\\d+)-(\\w+)\" \"\\2_\\1\" --apply",
+    "sa-rename . --number \"photo_{n:03d}\" --start 1 --apply",
+    "sa-rename . -r --dirs --upper --apply                  # ভেতরের folder-সহ",
+    "sa-rename --help"
+   ]
+  },
+  {
+   "id": "T035",
+   "name": "sa-sync",
+   "version": "1.0.0",
+   "category": "Files & Storage",
+   "purpose": "দুই local folder-এর একমুখী sync, dry-run সহ",
+   "examples": [
+    "sa-sync ~/project /sdcard/mirror                   # কী হবে দেখায়",
+    "sa-sync ~/project /sdcard/mirror --apply           # নতুন ও বদলানো ফাইল কপি করে",
+    "sa-sync ~/project /sdcard/mirror --apply --delete  # SRC-তে নেই এমন ফাইলও সরায় (trash-এ)",
+    "sa-sync SRC DST --apply --checksum                 # আকার/সময় নয়, বিষয়বস্তু মিলিয়ে",
+    "sa-sync SRC DST -x \"*.log\" -x node_modules --apply",
+    "sa-sync ~/project /sdcard/mirror --apply --create-dst   # প্রথমবার, DST না থাকলে (শুধু শেষ স্তর বানায়)",
+    "sa-sync --help"
+   ]
+  },
+  {
+   "id": "T036",
+   "name": "sa-dirdiff",
+   "version": "1.0.0",
+   "category": "Files & Storage",
+   "purpose": "দুই folder-এর পার্থক্য",
+   "examples": [
+    "sa-dirdiff folderA folderB",
+    "sa-dirdiff A B -q                      # শুধু সংখ্যা",
+    "sa-dirdiff A B -u                      # বদলানো text ফাইলের লাইন-পার্থক্যও (ফাইল-প্রতি ২০ লাইন)",
+    "sa-dirdiff A B -x \"*.log\" -x .git",
+    "sa-dirdiff A B --fast                  # দ্রুত: বিষয়বস্তু না পড়ে আকার ও সময় দেখে",
+    "sa-dirdiff A B --json",
+    "sa-dirdiff --help"
+   ]
+  },
+  {
+   "id": "T037",
+   "name": "sa-xml",
+   "version": "1.0.0",
+   "category": "Text & Data",
+   "purpose": "XML format, যাচাই ও query",
+   "examples": [
+    "sa-xml check data.xml                                  # সঠিক গঠন? সারাংশ",
+    "sa-xml fmt data.xml > pretty.xml",
+    "sa-xml query data.xml \".//item[@id='3']/title\"         # লেখা",
+    "sa-xml query data.xml \".//link\" --attr href            # বৈশিষ্ট্যের মান",
+    "sa-xml query data.xml \".//item\" --count",
+    "sa-xml query feed.xml \".//a:entry\" --ns a=http://www.w3.org/2005/Atom --xml",
+    "sa-xml --help"
+   ]
+  },
+  {
+   "id": "T038",
+   "name": "sa-toml",
+   "version": "1.0.0",
+   "category": "Text & Data",
+   "purpose": "TOML যাচাই ও JSON রূপান্তর",
+   "examples": [
+    "sa-toml check pyproject.toml",
+    "sa-toml to-json config.toml",
+    "sa-toml from-json data.json > config.toml",
+    "sa-toml get config.toml server.ports.0",
+    "sa-toml get config.toml 'a.\"x.y\"'",
+    "sa-toml --help"
+   ]
+  },
+  {
+   "id": "T039",
+   "name": "sa-tabulate",
+   "version": "1.0.0",
+   "category": "Text & Data",
+   "purpose": "text থেকে সুন্দর table",
+   "examples": [
+    "sa-tabulate data.txt",
+    "sa-tabulate -d , -H data.csv",
+    "sa-tabulate -d , -m data.csv > table.md"
+   ]
+  },
+  {
+   "id": "T040",
+   "name": "sa-sub",
+   "version": "1.0.0",
+   "category": "Text & Data",
+   "purpose": "multi-file find/replace, preview সহ",
+   "examples": [
+    "sa-sub old_name new_name src/",
+    "sa-sub old new src/ --apply --backup",
+    "sa-sub -r 'v(\\d+)' 'ver\\1' notes.txt"
+   ]
+  },
+  {
+   "id": "T041",
+   "name": "sa-eol",
+   "version": "1.0.0",
+   "category": "Text & Data",
+   "purpose": "line ending ও trailing space ঠিক করা",
+   "examples": [
+    "sa-eol *.sh",
+    "sa-eol --to lf --trim --apply script.sh"
+   ]
+  },
+  {
+   "id": "T042",
+   "name": "sa-watch",
+   "version": "1.0.0",
+   "category": "System & Process",
+   "purpose": "নির্দিষ্ট সময় পরপর command ও পার্থক্য",
+   "examples": [
+    "sa-watch -n 5 -- ls -l",
+    "sa-watch --exit-on-change -- cat status.txt"
+   ]
+  },
+  {
+   "id": "T043",
+   "name": "sa-mon",
+   "version": "1.0.0",
+   "category": "System & Process",
+   "purpose": "CPU/memory ব্যবহার record",
+   "examples": [
+    "sa-mon -c 5",
+    "sa-mon -p 1234 -n 2 -o usage.csv"
+   ]
+  },
+  {
+   "id": "T044",
+   "name": "sa-bench",
+   "version": "1.0.0",
+   "category": "System & Process",
+   "purpose": "command-এর সময় পরিমাপ ও তুলনা",
+   "examples": [
+    "sa-bench 'python -c pass'",
+    "sa-bench -n 20 'sort big.txt' 'sort -u big.txt'"
+   ]
+  },
+  {
+   "id": "T045",
+   "name": "sa-limit",
+   "version": "1.0.0",
+   "category": "System & Process",
+   "purpose": "timeout ও resource সীমা দিয়ে চালানো",
+   "examples": [
+    "sa-limit -t 10 -- python job.py",
+    "sa-limit --cpu 5 --memory 512 -- ./run.sh"
+   ]
+  },
+  {
+   "id": "T046",
+   "name": "sa-jobs",
+   "version": "1.0.0",
+   "category": "System & Process",
+   "purpose": "background job ও log পরিচালনা",
+   "examples": [
+    "sa-jobs start web -- python -m http.server",
+    "sa-jobs list",
+    "sa-jobs log web",
+    "sa-jobs stop web",
+    "sa-jobs remove web"
+   ]
+  },
+  {
+   "id": "T047",
+   "name": "sa-tls",
+   "version": "1.0.0",
+   "category": "Network & DNS",
+   "purpose": "নিজের site-এর certificate মেয়াদ যাচাই",
+   "examples": [
+    "sa-tls example.com",
+    "sa-tls -w 14 example.com:8443"
+   ]
+  },
+  {
+   "id": "T048",
+   "name": "sa-httpstat",
+   "version": "1.0.0",
+   "category": "Network & DNS",
+   "purpose": "HTTP request-এর সময় বিশ্লেষণ",
+   "examples": [
+    "sa-httpstat https://example.com",
+    "sa-httpstat -I --json https://example.com"
+   ]
+  },
+  {
+   "id": "T049",
+   "name": "sa-ipcalc",
+   "version": "1.0.0",
+   "category": "Network & DNS",
+   "purpose": "subnet হিসাব",
+   "examples": [
+    "sa-ipcalc 192.168.1.10/24",
+    "sa-ipcalc 10.0.0.0/8 --contains 10.2.3.4",
+    "sa-ipcalc 192.168.1.0/24 --split 26"
+   ]
+  },
+  {
+   "id": "T050",
+   "name": "sa-livereload",
+   "version": "1.0.0",
+   "category": "Web & API",
+   "purpose": "ফাইল বদলালে browser reload",
+   "examples": [
+    "sa-livereload site/",
+    "sa-livereload . -p 9000"
+   ]
+  },
+  {
+   "id": "T051",
+   "name": "sa-html-lint",
+   "version": "1.0.0",
+   "category": "Web & API",
+   "purpose": "HTML গঠন ও accessibility যাচাই",
+   "examples": [
+    "sa-html-lint index.html"
+   ]
+  },
+  {
+   "id": "T052",
+   "name": "sa-mock",
+   "version": "1.0.0",
+   "category": "Web & API",
+   "purpose": "JSON থেকে mock API",
+   "examples": [
+    "sa-mock api.json",
+    "sa-mock api.json --list"
+   ]
+  },
+  {
+   "id": "T053",
+   "name": "sa-pyreq",
+   "version": "1.0.0",
+   "category": "Developer: Python & Shell",
+   "purpose": "import থেকে requirements",
+   "examples": [
+    "sa-pyreq .",
+    "sa-pyreq src --pin -o requirements.txt"
+   ]
+  },
+  {
+   "id": "T054",
+   "name": "sa-testrun",
+   "version": "1.0.0",
+   "category": "Developer: Python & Shell",
+   "purpose": "project ধরন বুঝে test চালানো",
+   "examples": [
+    "sa-testrun -n",
+    "sa-testrun . --type python"
+   ]
+  },
+  {
+   "id": "T055",
+   "name": "sa-todo",
+   "version": "1.0.0",
+   "category": "Developer: Python & Shell",
+   "purpose": "code-এর TODO তালিকা",
+   "examples": [
+    "sa-todo src/",
+    "sa-todo --json --fail"
+   ]
+  },
+  {
+   "id": "T056",
+   "name": "sa-git-clean",
+   "version": "1.0.0",
+   "category": "Git",
+   "purpose": "merged branch নিরাপদে পরিষ্কার",
+   "examples": [
+    "sa-git-clean",
+    "sa-git-clean --base main --apply"
+   ]
+  },
+  {
+   "id": "T057",
+   "name": "sa-git-big",
+   "version": "1.0.0",
+   "category": "Git",
+   "purpose": "history-র বড় ফাইল খোঁজা",
+   "examples": [
+    "sa-git-big -n 20"
+   ]
+  },
+  {
+   "id": "T058",
+   "name": "sa-db-backup",
+   "version": "1.0.0",
+   "category": "Database & Logs",
+   "purpose": "SQLite নিরাপদ backup ও integrity",
+   "examples": [
+    "sa-db-backup backup app.db app-backup.db",
+    "sa-db-backup verify app-backup.db"
+   ]
+  },
+  {
+   "id": "T059",
+   "name": "sa-logtail",
+   "version": "1.0.0",
+   "category": "Database & Logs",
+   "purpose": "একাধিক log রঙসহ follow",
+   "examples": [
+    "sa-logtail app.log error.log",
+    "sa-logtail -g ERROR --no-follow app.log"
+   ]
+  },
+  {
+   "id": "T060",
+   "name": "sa-logrotate",
+   "version": "1.0.0",
+   "category": "Database & Logs",
+   "purpose": "log ঘোরানো ও compress",
+   "examples": [
+    "sa-logrotate -s 512 app.log",
+    "sa-logrotate -s 512 -k 3 --apply app.log"
+   ]
+  },
+  {
+   "id": "T061",
+   "name": "sa-apk-verify",
+   "version": "1.0.0",
+   "category": "Android Development",
+   "purpose": "APK signature ও checksum",
+   "examples": [
+    "sa-apk-verify app.apk",
+    "sa-apk-verify app.apk --sha256 HEX"
+   ]
+  },
+  {
+   "id": "T062",
+   "name": "sa-dex-count",
+   "version": "1.0.0",
+   "category": "Android Development",
+   "purpose": "DEX method গণনা",
+   "examples": [
+    "sa-dex-count app.apk"
+   ]
+  },
+  {
+   "id": "T063",
+   "name": "sa-gradle-doctor",
+   "version": "1.0.0",
+   "category": "Android Development",
+   "purpose": "Gradle project সমস্যা নির্ণয়",
+   "examples": [
+    "sa-gradle-doctor ."
+   ]
+  },
+  {
+   "id": "T064",
+   "name": "sa-pkg-size",
+   "version": "1.0.0",
+   "category": "Package & Environment",
+   "purpose": "installed package-এর আকার",
+   "examples": [
+    "sa-pkg-size",
+    "sa-pkg-size python git"
+   ]
+  },
+  {
+   "id": "T065",
+   "name": "sa-deb-make",
+   "version": "1.0.0",
+   "category": "Package & Environment",
+   "purpose": "folder থেকে .deb",
+   "examples": [
+    "sa-deb-make myfiles --name hello --ver 1.0.0"
+   ]
+  },
+  {
+   "id": "T066",
+   "name": "sa-path-doctor",
+   "version": "1.0.0",
+   "category": "Package & Environment",
+   "purpose": "PATH ও command সংঘর্ষ",
+   "examples": [
+    "sa-path-doctor",
+    "sa-path-doctor python"
+   ]
+  },
+  {
+   "id": "T067",
+   "name": "sa-dotfiles",
+   "version": "1.0.0",
+   "category": "Package & Environment",
+   "purpose": "config backup ও link",
+   "examples": [
+    "sa-dotfiles add ~/.bashrc",
+    "sa-dotfiles status",
+    "sa-dotfiles link --backup"
+   ]
+  },
+  {
+   "id": "T068",
+   "name": "sa-cron",
+   "version": "1.0.0",
+   "category": "Automation & Docs",
+   "purpose": "সহজ scheduler",
+   "examples": [
+    "sa-cron add '*/15 * * * *' 'sa-netcheck'",
+    "sa-cron list",
+    "sa-cron run"
+   ]
+  },
+  {
+   "id": "T069",
+   "name": "sa-onchange",
+   "version": "1.0.0",
+   "category": "Automation & Docs",
+   "purpose": "ফাইল বদলালে command চালানো",
+   "examples": [
+    "sa-onchange src -- python build.py",
+    "sa-onchange --initial notes.md -- cat notes.md"
+   ]
+  },
+  {
+   "id": "T070",
+   "name": "sa-cheats",
+   "version": "1.0.0",
+   "category": "Automation & Docs",
+   "purpose": "বাংলা command cheat sheet",
+   "examples": [
+    "sa-cheats",
+    "sa-cheats git",
+    "sa-cheats -s ফাইল"
+   ]
+  },
+  {
+   "id": "T071",
+   "name": "sa-checksum-watch",
+   "version": "1.0.0",
+   "category": "Security (নিজের system)",
+   "purpose": "গুরুত্বপূর্ণ ফাইল বদল ধরা",
+   "examples": [
+    "sa-checksum-watch init base.json ~/.ssh",
+    "sa-checksum-watch check base.json"
+   ]
+  },
+  {
+   "id": "T072",
+   "name": "sa-encrypt",
+   "version": "1.0.0",
+   "category": "Security (নিজের system)",
+   "purpose": "প্রমাণিত library দিয়ে ফাইল encryption",
+   "examples": [
+    "sa-encrypt enc notes.txt",
+    "sa-encrypt dec notes.txt.gpg -o notes-copy.txt"
+   ]
+  },
+  {
+   "id": "T073",
+   "name": "sa-passgen",
+   "version": "1.0.0",
+   "category": "Security (নিজের system)",
+   "purpose": "শক্তিশালী password তৈরি",
+   "examples": [
+    "sa-passgen",
+    "sa-passgen -l 16 -c 5 --clear"
+   ]
+  },
+  {
+   "id": "T074",
+   "name": "sa-split",
+   "version": "1.0.0",
+   "category": "Archive & Backup",
+   "purpose": "বড় ফাইল ভাগ ও checksum সহ জোড়া",
+   "examples": [
+    "sa-split split big.iso -s 500 -d parts",
+    "sa-split join parts/big.iso.parts.json"
+   ]
+  },
+  {
+   "id": "T075",
+   "name": "sa-organize",
+   "version": "1.0.0",
+   "category": "Files & Storage",
+   "purpose": "নিয়ম মেনে ফাইল সাজানো, preview সহ",
+   "examples": [
+    "sa-organize ~/Download",
+    "sa-organize ~/Download --apply",
+    "sa-organize ~/Download --undo"
+   ]
+  },
+  {
+   "id": "T076",
+   "name": "sa-bigold",
+   "version": "1.0.0",
+   "category": "Files & Storage",
+   "purpose": "বড় ও পুরোনো ফাইল পরিষ্কারের পরামর্শ",
+   "examples": [
+    "sa-bigold ~ -s 100 -d 180"
+   ]
+  },
+  {
+   "id": "T077",
+   "name": "sa-quota",
+   "version": "1.0.0",
+   "category": "Files & Storage",
+   "purpose": "folder-এর আকারের সীমা সতর্কতা",
+   "examples": [
+    "sa-quota ~/logs=200M ~/backup=2G"
+   ]
+  },
+  {
+   "id": "T078",
+   "name": "sa-recode",
+   "version": "1.0.0",
+   "category": "Text & Data",
+   "purpose": "text encoding রূপান্তর",
+   "examples": [
+    "sa-recode old.txt -f utf-16 -o new.txt"
+   ]
+  },
+  {
+   "id": "T079",
+   "name": "sa-units",
+   "version": "1.0.0",
+   "category": "Text & Data",
+   "purpose": "data size, সময় ও ভিত্তি রূপান্তর",
+   "examples": [
+    "sa-units size 1GiB MB",
+    "sa-units time 5400",
+    "sa-units base 0xff"
+   ]
+  },
+  {
+   "id": "T080",
+   "name": "sa-mdview",
+   "version": "1.0.0",
+   "category": "Text & Data",
+   "purpose": "terminal-এ Markdown পড়া",
+   "examples": [
+    "sa-mdview README.md",
+    "sa-mdview -w 60 notes.md"
+   ]
+  },
+  {
+   "id": "T081",
+   "name": "sa-bn-text",
+   "version": "1.0.0",
+   "category": "Text & Data",
+   "purpose": "বাংলা Unicode normalize ও পরিষ্কার",
+   "examples": [
+    "sa-bn-text --check file.txt",
+    "sa-bn-text file.txt -o clean.txt"
+   ]
+  },
+  {
+   "id": "T082",
+   "name": "sa-awake",
+   "version": "1.0.0",
+   "category": "System & Process",
+   "purpose": "দীর্ঘ কাজে wake-lock ও শেষে notification",
+   "examples": [
+    "sa-awake -- python build.py"
+   ]
+  },
+  {
+   "id": "T083",
+   "name": "sa-phantom",
+   "version": "1.0.0",
+   "category": "System & Process",
+   "purpose": "background process বন্ধ হওয়ার কারণ নির্ণয়",
+   "examples": [
+    "sa-phantom"
+   ]
+  },
+  {
+   "id": "T084",
+   "name": "sa-uptime",
+   "version": "1.0.0",
+   "category": "Network & DNS",
+   "purpose": "নিজের service চালু আছে কি না",
+   "examples": [
+    "sa-uptime https://example.com 127.0.0.1:8000",
+    "sa-uptime -c 0 -n 30 localhost:8000"
+   ]
+  },
+  {
+   "id": "T085",
+   "name": "sa-linkcheck",
+   "version": "1.0.0",
+   "category": "Network & DNS",
+   "purpose": "নিজের site-এর ভাঙা link",
+   "examples": [
+    "sa-linkcheck public/",
+    "sa-linkcheck http://127.0.0.1:8000/ -m 50"
+   ]
+  },
+  {
+   "id": "T086",
+   "name": "sa-webhook",
+   "version": "1.0.0",
+   "category": "Web & API",
+   "purpose": "local webhook গ্রহণ ও দেখা",
+   "examples": [
+    "sa-webhook",
+    "sa-webhook -p 9000 -o hooks.jsonl"
+   ]
+  },
+  {
+   "id": "T087",
+   "name": "sa-minify",
+   "version": "1.0.0",
+   "category": "Web & API",
+   "purpose": "HTML/CSS ছোট করা",
+   "examples": [
+    "sa-minify style.css -o style.min.css",
+    "sa-minify index.html"
+   ]
+  },
+  {
+   "id": "T088",
+   "name": "sa-jwt",
+   "version": "1.0.0",
+   "category": "Web & API",
+   "purpose": "JWT decode ও মেয়াদ দেখা (offline)",
+   "examples": [
+    "cat token.txt | sa-jwt"
+   ]
+  },
+  {
+   "id": "T089",
+   "name": "sa-openapi",
+   "version": "1.0.0",
+   "category": "Web & API",
+   "purpose": "OpenAPI ফাইল যাচাই ও endpoint সারাংশ",
+   "examples": [
+    "sa-openapi openapi.json"
+   ]
+  },
+  {
+   "id": "T090",
+   "name": "sa-loc",
+   "version": "1.0.0",
+   "category": "Developer: Python & Shell",
+   "purpose": "ভাষাভিত্তিক code পরিসংখ্যান",
+   "examples": [
+    "sa-loc .",
+    "sa-loc src --json"
+   ]
+  },
+  {
+   "id": "T091",
+   "name": "sa-snippet",
+   "version": "1.0.0",
+   "category": "Developer: Python & Shell",
+   "purpose": "command ও snippet সংরক্ষণ",
+   "examples": [
+    "sa-snippet add ports 'ss -tln'",
+    "sa-snippet list port",
+    "sa-snippet show ports"
+   ]
+  },
+  {
+   "id": "T092",
+   "name": "sa-ff",
+   "version": "1.0.0",
+   "category": "Developer: Python & Shell",
+   "purpose": "terminal fuzzy নির্বাচন",
+   "examples": [
+    "ls | sa-ff",
+    "sa-cheats git | sa-ff -f log"
+   ]
+  },
+  {
+   "id": "T093",
+   "name": "sa-changelog",
+   "version": "1.0.0",
+   "category": "Git",
+   "purpose": "commit থেকে changelog",
+   "examples": [
+    "sa-changelog",
+    "sa-changelog --since v1.0 --title 1.1.0"
+   ]
+  },
+  {
+   "id": "T094",
+   "name": "sa-git-backup",
+   "version": "1.0.0",
+   "category": "Git",
+   "purpose": "repo bundle backup ও verify",
+   "examples": [
+    "sa-git-backup backup myrepo myrepo.bundle",
+    "sa-git-backup verify myrepo.bundle"
+   ]
+  },
+  {
+   "id": "T095",
+   "name": "sa-csv2db",
+   "version": "1.0.0",
+   "category": "Database & Logs",
+   "purpose": "CSV থেকে SQLite",
+   "examples": [
+    "sa-csv2db data.csv data.db -t sales"
+   ]
+  },
+  {
+   "id": "T096",
+   "name": "sa-crashsum",
+   "version": "1.0.0",
+   "category": "Database & Logs",
+   "purpose": "stack trace দল করে দেখানো",
+   "examples": [
+    "sa-crashsum crash.log",
+    "logcat -d | sa-crashsum"
+   ]
+  },
+  {
+   "id": "T097",
+   "name": "sa-res-check",
+   "version": "1.0.0",
+   "category": "Android Development",
+   "purpose": "অব্যবহৃত Android resource",
+   "examples": [
+    "sa-res-check app/"
+   ]
+  },
+  {
+   "id": "T098",
+   "name": "sa-ci-check",
+   "version": "1.0.0",
+   "category": "Android Development",
+   "purpose": "GitHub Actions workflow যাচাই",
+   "examples": [
+    "sa-ci-check",
+    "sa-ci-check build.yml"
+   ]
+  },
+  {
+   "id": "T099",
+   "name": "sa-profile-diff",
+   "version": "1.0.0",
+   "category": "Package & Environment",
+   "purpose": "দুই package lockfile তুলনা",
+   "examples": [
+    "sa-profile-diff old/package-lock.json package-lock.json",
+    "sa-profile-diff old.txt requirements.txt"
+   ]
+  },
+  {
+   "id": "T100",
+   "name": "sa-docgen",
+   "version": "1.0.0",
+   "category": "Automation & Docs",
+   "purpose": "script-এর comment থেকে documentation",
+   "examples": [
+    "sa-docgen tool.py",
+    "sa-docgen *.sh -o DOCS.md",
+    "sa-docgen --strict lib.py"
+   ]
+  }
+ ]
+}

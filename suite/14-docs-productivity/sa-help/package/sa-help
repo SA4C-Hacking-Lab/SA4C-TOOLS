@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""sa-help: find and learn about the SA4C tools, offline."""
+import argparse, json, os, shutil, sys
+
+VERSION = "1.0.0"
+HERE = os.path.dirname(os.path.realpath(__file__))
+
+
+class HelpError(Exception):
+    pass
+
+
+def catalog_path():
+    explicit = os.environ.get("SA_HELP_CATALOG")
+    if explicit:
+        return explicit
+    for folder in (os.path.join(HERE, "..", "vendor"), os.path.join(HERE, "..", "lib", "sa-help")):
+        candidate = os.path.join(folder, "catalog.json")
+        if os.path.isfile(candidate):
+            return candidate
+    raise HelpError("catalog.json was not found next to the tool (reinstall sa-help)")
+
+
+def load():
+    path = catalog_path()
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        tools = data["tools"]
+        if not isinstance(tools, list) or not all(isinstance(t, dict) and isinstance(t.get("name"), str) for t in tools):
+            raise ValueError("tools must be a list of objects with names")
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise HelpError("cannot read the tool catalog %s: %s" % (path, e))
+    return data
+
+
+def safe(text):
+    return "".join(c if c.isprintable() or c == "\n" else " " for c in str(text))
+
+
+def score(tool, words):
+    """Higher is better; 0 means no match. Every word must match somewhere."""
+    fields = (("name", 6, tool["name"]), ("category", 3, tool.get("category", "")),
+              ("purpose", 3, tool.get("purpose", "")), ("examples", 1, " ".join(tool.get("examples", []))))
+    total = 0
+    for word in words:
+        best = max((weight for _, weight, text in fields if word in str(text).casefold()), default=0)
+        if best == 0:
+            return 0
+        total += best
+    return total
+
+
+def search(tools, terms):
+    words = [t.casefold() for t in terms]
+    ranked = [(score(t, words), t) for t in tools]
+    return [t for s, t in sorted(ranked, key=lambda x: (-x[0], x[1]["name"])) if s]
+
+
+def installed(name):
+    return shutil.which(name) is not None
+
+
+def line(tool):
+    return "%-18s %s%s" % (tool["name"], "" if installed(tool["name"]) else "(not installed) ", safe(tool.get("purpose", "")))
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(
+        prog="sa-help", description="List, search and explain the SA4C tools. Works offline.",
+        epilog="Exit codes: 0 ok, 1 nothing found, 2 problem with the catalog or usage.")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--version", action="version", version="sa-help " + VERSION)
+    sub = p.add_subparsers(dest="command")
+    sub.add_parser("list", help="all tools, grouped by category (default)")
+    s = sub.add_parser("search", help="find tools by words in name, purpose or examples")
+    s.add_argument("terms", nargs="+")
+    w = sub.add_parser("show", help="what a tool does and how to use it")
+    w.add_argument("name")
+    a = p.parse_args(argv)
+    try:
+        data = load()
+    except HelpError as e:
+        print("sa-help: %s" % e, file=sys.stderr)
+        return 2
+    tools = data["tools"]
+    command = a.command or "list"
+    if command == "show":
+        match = next((t for t in tools if t["name"] == a.name or t["name"] == "sa-" + a.name), None)
+        if match is None:
+            print("sa-help: no such tool: %s (try: sa-help search WORD)" % safe(a.name), file=sys.stderr)
+            return 1
+        if a.json:
+            print(json.dumps(match, ensure_ascii=False))
+            return 0
+        print("%s %s  [%s]%s" % (match["name"], match.get("version", ""), match.get("id", ""),
+                                  "" if installed(match["name"]) else "  (not installed on this device)"))
+        print(safe(match.get("purpose", "")))
+        for example in match.get("examples", []):
+            print("  " + safe(example))
+        print("\nMore: %s --help" % match["name"])
+        return 0
+    shown = search(tools, a.terms) if command == "search" else tools
+    if a.json:
+        print(json.dumps(shown, ensure_ascii=False))
+    elif command == "search":
+        for t in shown:
+            print(line(t))
+    else:
+        current = None
+        for t in sorted(shown, key=lambda t: (t.get("category", ""), t["name"])):
+            if t.get("category") != current:
+                current = t.get("category")
+                print("\n%s" % safe(current))
+            print("  " + line(t))
+        print("\n%d tool(s). Details: sa-help show NAME" % len(shown))
+    return 1 if command == "search" and not shown else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""sa-cheats: offline Bangla command cheat sheet."""
+import argparse, signal, sys
+
+VERSION = "1.0.0"
+SHEETS = {
+    "files": [("ls -la", "লুকানোসহ সব ফাইল দেখা"), ("cp -r src dst", "folder কপি"), ("mv old new", "নাম বদল বা সরানো"), ("rm -i file", "জিজ্ঞেস করে মোছা"), ("mkdir -p a/b", "ভেতরের folder সহ তৈরি"), ("find . -name '*.log'", "নাম দিয়ে ফাইল খোঁজা"), ("chmod +x run.sh", "চালানোর অনুমতি দেওয়া")],
+    "text": [("cat file", "পুরো ফাইল দেখা"), ("less file", "পাতা ধরে পড়া (q দিয়ে বের হওয়া)"), ("grep -rn 'word' .", "সব ফাইলে শব্দ খোঁজা"), ("head -n 20 file", "প্রথম ২০ লাইন"), ("tail -f app.log", "log চলমান দেখা"), ("sort file | uniq -c", "একই লাইন কতবার"), ("wc -l file", "লাইন গোনা")],
+    "process": [("ps -e", "process তালিকা"), ("kill PID", "process বন্ধের অনুরোধ"), ("top", "CPU/memory সরাসরি দেখা"), ("command &", "background-এ চালানো"), ("jobs", "এই shell-এর background কাজ")],
+    "network": [("ping -c 4 example.com", "সংযোগ পরীক্ষা"), ("curl -I https://example.com", "শুধু header দেখা"), ("curl -O URL", "ফাইল download"), ("ip addr", "নিজের IP (Android-এ সীমিত হতে পারে)"), ("ssh user@host", "দূরের system-এ ঢোকা")],
+    "git": [("git status", "কী বদলেছে"), ("git add -p", "অংশ বেছে stage করা"), ("git commit -m 'বার্তা'", "commit"), ("git log --oneline -10", "শেষ ১০ commit"), ("git restore file", "ফাইলের অসংরক্ষিত বদল ফেলে দেওয়া"), ("git switch -c name", "নতুন branch")],
+    "package": [("sa update", "তালিকা হালনাগাদ"), ("sa install NAME", "install"), ("sa remove NAME", "সরানো"), ("sa search NAME", "খোঁজা")],
+    "archive": [("tar -czf a.tar.gz dir", "compress"), ("tar -xzf a.tar.gz", "খোলা"), ("zip -r a.zip dir", "zip তৈরি"), ("unzip a.zip -d out", "zip খোলা")],
+}
+
+
+def search(word):
+    w = word.casefold()
+    return [(topic, c, d) for topic, rows in SHEETS.items() for c, d in rows if w in c.casefold() or w in d.casefold()]
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-cheats", description="Without arguments, list topics.")
+    p.add_argument("--version", action="version", version="sa-cheats " + VERSION)
+    p.add_argument("topic", nargs="?")
+    p.add_argument("-s", "--search")
+    a = p.parse_args(argv)
+    if a.search:
+        found = search(a.search)
+        for topic, c, d in found:
+            print("[%s] %s\n    %s" % (topic, c, d))
+        return 0 if found else 1
+    if not a.topic:
+        print("\n".join(SHEETS))
+        return 0
+    if a.topic not in SHEETS:
+        print("sa-cheats: unknown topic; try: %s" % ", ".join(SHEETS), file=sys.stderr)
+        return 1
+    for c, d in SHEETS[a.topic]:
+        print("%s\n    %s" % (c, d))
+    return 0
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

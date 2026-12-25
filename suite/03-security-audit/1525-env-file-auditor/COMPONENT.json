@@ -1,0 +1,32 @@
+{
+  "package_id": 1525,
+  "name": "env-file-auditor",
+  "stable_identifier": "org.sa4c.portfolio-b.env-file-auditor",
+  "version": "0.1.0",
+  "category": "Defensive Cybersecurity Applications",
+  "description": "Inspect dotenv-style files without printing values; identify duplicate keys, malformed assignments, and suspiciously permissive file modes.",
+  "license": "MIT",
+  "dependencies": [],
+  "architecture_compatibility": [
+    "any"
+  ],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "installation_metadata": {
+    "format_status": "PROVISIONAL"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m env_file_auditor",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

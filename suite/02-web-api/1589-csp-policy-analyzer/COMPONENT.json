@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1589,
+  "name": "csp-policy-analyzer",
+  "language": "python",
+  "entrypoint": "csp_policy_analyzer.py",
+  "description": "Analyze a Content-Security-Policy header for risky directives and permissive sources.",
+  "dependencies": []
+}

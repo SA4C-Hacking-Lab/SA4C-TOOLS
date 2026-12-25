@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""sa-res-check: Android resources that nothing seems to use."""
+import argparse, os, re, signal, sys
+import xml.etree.ElementTree as ET
+
+VERSION = "1.0.0"
+FILE_TYPES = ("drawable", "mipmap", "layout", "anim", "menu", "raw", "font")
+VALUE_TYPES = {"string": "string", "color": "color", "dimen": "dimen", "string-array": "array", "integer-array": "array", "plurals": "plurals"}
+
+
+def scan(root):
+    defined, text, bad = {}, [], []
+    for base, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in ("build", ".git", ".gradle", "node_modules"))
+        folder = os.path.basename(base).split("-")[0]
+        in_res = os.path.basename(os.path.dirname(base)) == "res"
+        for f in sorted(files):
+            path = os.path.join(base, f)
+            if in_res and folder in FILE_TYPES:
+                defined.setdefault((folder, f.split(".")[0]), path)
+            if not f.endswith((".java", ".kt", ".xml")):
+                continue
+            with open(path, encoding="utf-8", errors="replace") as h:
+                data = h.read(5 << 20)
+            text.append(data)
+            if in_res and folder == "values" and f.endswith(".xml"):
+                try:
+                    for node in ET.fromstring(data.encode("utf-8")):
+                        if node.tag in VALUE_TYPES and node.get("name"):
+                            defined.setdefault((VALUE_TYPES[node.tag], node.get("name")), path)
+                except (ET.ParseError, ValueError):
+                    bad.append(path)
+    return defined, "\n".join(text), bad
+
+
+def unused(defined, text):
+    used = set(re.findall(r"\bR\.(\w+)\.(\w+)", text))
+    used |= set(re.findall(r"@(\w+)/([\w.]+)", text))
+    used = {(t, n.replace(".", "_")) for t, n in used}
+    return sorted(k for k in defined if (k[0], k[1].replace(".", "_")) not in used)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-res-check", description="Lists candidates only. Check each before deleting.")
+    p.add_argument("--version", action="version", version="sa-res-check " + VERSION)
+    p.add_argument("folder", nargs="?", default=".")
+    a = p.parse_args(argv)
+    try:
+        defined, text, bad = scan(a.folder)
+    except OSError as e:
+        print("sa-res-check: %s" % e, file=sys.stderr)
+        return 2
+    if not defined:
+        print("sa-res-check: no res/ resources found", file=sys.stderr)
+        return 2
+    for path in bad:
+        print("sa-res-check: could not parse %s" % path, file=sys.stderr)
+    found = unused(defined, text)
+    for kind, name in found:
+        print("%s/%s  (%s)" % (kind, name, os.path.relpath(defined[(kind, name)], a.folder)))
+    print("%d possibly unused of %d" % (len(found), len(defined)))
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

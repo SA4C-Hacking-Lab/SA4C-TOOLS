@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1620,
+  "name": "file-dedup-inventory",
+  "language": "python",
+  "entrypoint": "file_dedup_inventory.py",
+  "description": "Create a read-only SHA-256 inventory of duplicate files under a directory.",
+  "dependencies": []
+}

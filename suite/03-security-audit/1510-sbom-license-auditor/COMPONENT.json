@@ -1,0 +1,33 @@
+{
+  "package_id": 1510,
+  "name": "sbom-license-auditor",
+  "stable_identifier": "org.sa4c.portfolio-b.sbom-license-auditor",
+  "version": "0.1.0",
+  "category": "Defensive Cybersecurity Applications",
+  "description": "Read CycloneDX or SPDX-like JSON SBOMs and report components with missing or potentially restricted license declarations and duplicate identities.",
+  "license": "MIT",
+  "dependencies": [],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "architecture_compatibility": [
+    "any"
+  ],
+  "installation_metadata": {
+    "format_status": "PROVISIONAL",
+    "manager": "Portfolio A manager contract pending"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m sbom_license_auditor",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

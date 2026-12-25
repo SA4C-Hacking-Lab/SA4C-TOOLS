@@ -1,0 +1,32 @@
+{
+  "package_id": 1538,
+  "name": "sql-migration-order-checker",
+  "stable_identifier": "org.sa4c.portfolio-b.sql-migration-order-checker",
+  "version": "0.1.0",
+  "category": "Database & Data Engineering Applications",
+  "description": "Check SQL migration filenames for duplicate numeric versions, gaps and non-monotonic ordering without executing SQL.",
+  "license": "MIT",
+  "dependencies": [],
+  "architecture_compatibility": [
+    "any"
+  ],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "installation_metadata": {
+    "format_status": "PROVISIONAL"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m sql_migration_order_checker",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

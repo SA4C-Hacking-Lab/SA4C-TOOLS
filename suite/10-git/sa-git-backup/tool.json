@@ -1,0 +1,1 @@
+{"id":"T094","name":"sa-git-backup","version":"1.0.0","package":"sa-git-backup","arch":"all","depends":["python (>= 3.11)","git"],"license":"Apache-2.0","third_party":[],"status":"complete-host-tested","device_tested":false}

@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1618,
+  "name": "csv-null-pattern-reporter",
+  "language": "python",
+  "entrypoint": "csv_null_pattern_reporter.py",
+  "description": "Report empty-cell and configured null-token frequency by CSV column.",
+  "dependencies": []
+}

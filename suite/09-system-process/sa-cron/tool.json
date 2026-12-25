@@ -1,0 +1,1 @@
+{"id":"T068","name":"sa-cron","version":"1.0.0","package":"sa-cron","arch":"all","depends":["python (>= 3.11)"],"license":"Apache-2.0","third_party":[],"status":"complete-host-tested","device_tested":false}

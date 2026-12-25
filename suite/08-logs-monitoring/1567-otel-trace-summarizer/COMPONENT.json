@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": 1567,
+  "name": "otel-trace-summarizer",
+  "version": "0.1.0",
+  "category": "AI, Machine Learning & AI Productivity",
+  "entrypoint": "otel_trace_summarizer:main",
+  "runtime": "python>=3.11",
+  "dependencies": []
+}

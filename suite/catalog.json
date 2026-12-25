@@ -1,0 +1,1722 @@
+[
+ {
+  "name": "sa-unpack",
+  "category": "06-files-archive",
+  "source": "sa-100",
+  "path": "suite/06-files-archive/sa-unpack"
+ },
+ {
+  "name": "sa-pack",
+  "category": "06-files-archive",
+  "source": "sa-100",
+  "path": "suite/06-files-archive/sa-pack"
+ },
+ {
+  "name": "sa-dupes",
+  "category": "06-files-archive",
+  "source": "sa-100",
+  "path": "suite/06-files-archive/sa-dupes"
+ },
+ {
+  "name": "sa-du",
+  "category": "06-files-archive",
+  "source": "sa-100",
+  "path": "suite/06-files-archive/sa-du"
+ },
+ {
+  "name": "sa-trash",
+  "category": "06-files-archive",
+  "source": "sa-100",
+  "path": "suite/06-files-archive/sa-trash"
+ },
+ {
+  "name": "sa-csv",
+  "category": "07-data-database",
+  "source": "sa-100",
+  "path": "suite/07-data-database/sa-csv"
+ },
+ {
+  "name": "sa-yaml",
+  "category": "07-data-database",
+  "source": "sa-100",
+  "path": "suite/07-data-database/sa-yaml"
+ },
+ {
+  "name": "sa-sysinfo",
+  "category": "09-system-process",
+  "source": "sa-100",
+  "path": "suite/09-system-process/sa-sysinfo"
+ },
+ {
+  "name": "sa-ports",
+  "category": "01-recon-network",
+  "source": "sa-100",
+  "path": "suite/01-recon-network/sa-ports"
+ },
+ {
+  "name": "sa-ps",
+  "category": "09-system-process",
+  "source": "sa-100",
+  "path": "suite/09-system-process/sa-ps"
+ },
+ {
+  "name": "sa-netcheck",
+  "category": "01-recon-network",
+  "source": "sa-100",
+  "path": "suite/01-recon-network/sa-netcheck"
+ },
+ {
+  "name": "sa-dns",
+  "category": "01-recon-network",
+  "source": "sa-100",
+  "path": "suite/01-recon-network/sa-dns"
+ },
+ {
+  "name": "sa-fetch",
+  "category": "02-web-api",
+  "source": "sa-100",
+  "path": "suite/02-web-api/sa-fetch"
+ },
+ {
+  "name": "sa-serve",
+  "category": "02-web-api",
+  "source": "sa-100",
+  "path": "suite/02-web-api/sa-serve"
+ },
+ {
+  "name": "sa-api",
+  "category": "02-web-api",
+  "source": "sa-100",
+  "path": "suite/02-web-api/sa-api"
+ },
+ {
+  "name": "sa-venv",
+  "category": "12-developer",
+  "source": "sa-100",
+  "path": "suite/12-developer/sa-venv"
+ },
+ {
+  "name": "sa-pycheck",
+  "category": "12-developer",
+  "source": "sa-100",
+  "path": "suite/12-developer/sa-pycheck"
+ },
+ {
+  "name": "sa-new",
+  "category": "12-developer",
+  "source": "sa-100",
+  "path": "suite/12-developer/sa-new"
+ },
+ {
+  "name": "sa-shlint",
+  "category": "12-developer",
+  "source": "sa-100",
+  "path": "suite/12-developer/sa-shlint"
+ },
+ {
+  "name": "sa-git-doctor",
+  "category": "10-git",
+  "source": "sa-100",
+  "path": "suite/10-git/sa-git-doctor"
+ },
+ {
+  "name": "sa-git-secrets",
+  "category": "03-security-audit",
+  "source": "sa-100",
+  "path": "suite/03-security-audit/sa-git-secrets"
+ },
+ {
+  "name": "sa-sqlite",
+  "category": "07-data-database",
+  "source": "sa-100",
+  "path": "suite/07-data-database/sa-sqlite"
+ },
+ {
+  "name": "sa-logscan",
+  "category": "08-logs-monitoring",
+  "source": "sa-100",
+  "path": "suite/08-logs-monitoring/sa-logscan"
+ },
+ {
+  "name": "sa-apk-info",
+  "category": "05-android",
+  "source": "sa-100",
+  "path": "suite/05-android/sa-apk-info"
+ },
+ {
+  "name": "sa-logcat",
+  "category": "05-android",
+  "source": "sa-100",
+  "path": "suite/05-android/sa-logcat"
+ },
+ {
+  "name": "sa-pkg-why",
+  "category": "13-package-env",
+  "source": "sa-100",
+  "path": "suite/13-package-env/sa-pkg-why"
+ },
+ {
+  "name": "sa-deb-lint",
+  "category": "13-package-env",
+  "source": "sa-100",
+  "path": "suite/13-package-env/sa-deb-lint"
+ },
+ {
+  "name": "sa-envfile",
+  "category": "13-package-env",
+  "source": "sa-100",
+  "path": "suite/13-package-env/sa-envfile"
+ },
+ {
+  "name": "sa-task",
+  "category": "14-docs-productivity",
+  "source": "sa-100",
+  "path": "suite/14-docs-productivity/sa-task"
+ },
+ {
+  "name": "sa-help",
+  "category": "14-docs-productivity",
+  "source": "sa-100",
+  "path": "suite/14-docs-productivity/sa-help"
+ },
+ {
+  "name": "sa-secret-scan",
+  "category": "03-security-audit",
+  "source": "sa-100",
+  "path": "suite/03-security-audit/sa-secret-scan"
+ },
+ {
+  "name": "sa-snapdir",
+  "category": "06-files-archive",
+  "source": "sa-100",
+  "path": "suite/06-files-archive/sa-snapdir"
+ },
+ {
+  "name": "sa-restore-check",
+  "category": "06-files-archive",
+  "source": "sa-100",
+  "path": "suite/06-files-archive/sa-restore-check"
+ },
+ {
+  "name": "sa-rename",
+  "category": "06-files-archive",
+  "source": "sa-100",
+  "path": "suite/06-files-archive/sa-rename"
+ },
+ {
+  "name": "sa-sync",
+  "category": "06-files-archive",
+  "source": "sa-100",
+  "path": "suite/06-files-archive/sa-sync"
+ },
+ {
+  "name": "sa-dirdiff",
+  "category": "06-files-archive",
+  "source": "sa-100",
+  "path": "suite/06-files-archive/sa-dirdiff"
+ },
+ {
+  "name": "sa-xml",
+  "category": "07-data-database",
+  "source": "sa-100",
+  "path": "suite/07-data-database/sa-xml"
+ },
+ {
+  "name": "sa-toml",
+  "category": "07-data-database",
+  "source": "sa-100",
+  "path": "suite/07-data-database/sa-toml"
+ },
+ {
+  "name": "sa-tabulate",
+  "category": "07-data-database",
+  "source": "sa-100",
+  "path": "suite/07-data-database/sa-tabulate"
+ },
+ {
+  "name": "sa-sub",
+  "category": "12-developer",
+  "source": "sa-100",
+  "path": "suite/12-developer/sa-sub"
+ },
+ {
+  "name": "sa-eol",
+  "category": "12-developer",
+  "source": "sa-100",
+  "path": "suite/12-developer/sa-eol"
+ },
+ {
+  "name": "sa-watch",
+  "category": "09-system-process",
+  "source": "sa-100",
+  "path": "suite/09-system-process/sa-watch"
+ },
+ {
+  "name": "sa-mon",
+  "category": "09-system-process",
+  "source": "sa-100",
+  "path": "suite/09-system-process/sa-mon"
+ },
+ {
+  "name": "sa-bench",
+  "category": "09-system-process",
+  "source": "sa-100",
+  "path": "suite/09-system-process/sa-bench"
+ },
+ {
+  "name": "sa-limit",
+  "category": "09-system-process",
+  "source": "sa-100",
+  "path": "suite/09-system-process/sa-limit"
+ },
+ {
+  "name": "sa-jobs",
+  "category": "09-system-process",
+  "source": "sa-100",
+  "path": "suite/09-system-process/sa-jobs"
+ },
+ {
+  "name": "sa-tls",
+  "category": "01-recon-network",
+  "source": "sa-100",
+  "path": "suite/01-recon-network/sa-tls"
+ },
+ {
+  "name": "sa-httpstat",
+  "category": "02-web-api",
+  "source": "sa-100",
+  "path": "suite/02-web-api/sa-httpstat"
+ },
+ {
+  "name": "sa-ipcalc",
+  "category": "01-recon-network",
+  "source": "sa-100",
+  "path": "suite/01-recon-network/sa-ipcalc"
+ },
+ {
+  "name": "sa-livereload",
+  "category": "02-web-api",
+  "source": "sa-100",
+  "path": "suite/02-web-api/sa-livereload"
+ },
+ {
+  "name": "sa-html-lint",
+  "category": "02-web-api",
+  "source": "sa-100",
+  "path": "suite/02-web-api/sa-html-lint"
+ },
+ {
+  "name": "sa-mock",
+  "category": "02-web-api",
+  "source": "sa-100",
+  "path": "suite/02-web-api/sa-mock"
+ },
+ {
+  "name": "sa-pyreq",
+  "category": "12-developer",
+  "source": "sa-100",
+  "path": "suite/12-developer/sa-pyreq"
+ },
+ {
+  "name": "sa-testrun",
+  "category": "12-developer",
+  "source": "sa-100",
+  "path": "suite/12-developer/sa-testrun"
+ },
+ {
+  "name": "sa-todo",
+  "category": "12-developer",
+  "source": "sa-100",
+  "path": "suite/12-developer/sa-todo"
+ },
+ {
+  "name": "sa-git-clean",
+  "category": "10-git",
+  "source": "sa-100",
+  "path": "suite/10-git/sa-git-clean"
+ },
+ {
+  "name": "sa-git-big",
+  "category": "10-git",
+  "source": "sa-100",
+  "path": "suite/10-git/sa-git-big"
+ },
+ {
+  "name": "sa-db-backup",
+  "category": "07-data-database",
+  "source": "sa-100",
+  "path": "suite/07-data-database/sa-db-backup"
+ },
+ {
+  "name": "sa-logtail",
+  "category": "08-logs-monitoring",
+  "source": "sa-100",
+  "path": "suite/08-logs-monitoring/sa-logtail"
+ },
+ {
+  "name": "sa-logrotate",
+  "category": "08-logs-monitoring",
+  "source": "sa-100",
+  "path": "suite/08-logs-monitoring/sa-logrotate"
+ },
+ {
+  "name": "sa-apk-verify",
+  "category": "05-android",
+  "source": "sa-100",
+  "path": "suite/05-android/sa-apk-verify"
+ },
+ {
+  "name": "sa-dex-count",
+  "category": "05-android",
+  "source": "sa-100",
+  "path": "suite/05-android/sa-dex-count"
+ },
+ {
+  "name": "sa-gradle-doctor",
+  "category": "05-android",
+  "source": "sa-100",
+  "path": "suite/05-android/sa-gradle-doctor"
+ },
+ {
+  "name": "sa-pkg-size",
+  "category": "13-package-env",
+  "source": "sa-100",
+  "path": "suite/13-package-env/sa-pkg-size"
+ },
+ {
+  "name": "sa-deb-make",
+  "category": "13-package-env",
+  "source": "sa-100",
+  "path": "suite/13-package-env/sa-deb-make"
+ },
+ {
+  "name": "sa-path-doctor",
+  "category": "13-package-env",
+  "source": "sa-100",
+  "path": "suite/13-package-env/sa-path-doctor"
+ },
+ {
+  "name": "sa-dotfiles",
+  "category": "13-package-env",
+  "source": "sa-100",
+  "path": "suite/13-package-env/sa-dotfiles"
+ },
+ {
+  "name": "sa-cron",
+  "category": "09-system-process",
+  "source": "sa-100",
+  "path": "suite/09-system-process/sa-cron"
+ },
+ {
+  "name": "sa-onchange",
+  "category": "09-system-process",
+  "source": "sa-100",
+  "path": "suite/09-system-process/sa-onchange"
+ },
+ {
+  "name": "sa-cheats",
+  "category": "14-docs-productivity",
+  "source": "sa-100",
+  "path": "suite/14-docs-productivity/sa-cheats"
+ },
+ {
+  "name": "sa-checksum-watch",
+  "category": "06-files-archive",
+  "source": "sa-100",
+  "path": "suite/06-files-archive/sa-checksum-watch"
+ },
+ {
+  "name": "sa-encrypt",
+  "category": "03-security-audit",
+  "source": "sa-100",
+  "path": "suite/03-security-audit/sa-encrypt"
+ },
+ {
+  "name": "sa-passgen",
+  "category": "03-security-audit",
+  "source": "sa-100",
+  "path": "suite/03-security-audit/sa-passgen"
+ },
+ {
+  "name": "sa-split",
+  "category": "06-files-archive",
+  "source": "sa-100",
+  "path": "suite/06-files-archive/sa-split"
+ },
+ {
+  "name": "sa-organize",
+  "category": "06-files-archive",
+  "source": "sa-100",
+  "path": "suite/06-files-archive/sa-organize"
+ },
+ {
+  "name": "sa-bigold",
+  "category": "06-files-archive",
+  "source": "sa-100",
+  "path": "suite/06-files-archive/sa-bigold"
+ },
+ {
+  "name": "sa-quota",
+  "category": "06-files-archive",
+  "source": "sa-100",
+  "path": "suite/06-files-archive/sa-quota"
+ },
+ {
+  "name": "sa-recode",
+  "category": "07-data-database",
+  "source": "sa-100",
+  "path": "suite/07-data-database/sa-recode"
+ },
+ {
+  "name": "sa-units",
+  "category": "07-data-database",
+  "source": "sa-100",
+  "path": "suite/07-data-database/sa-units"
+ },
+ {
+  "name": "sa-mdview",
+  "category": "14-docs-productivity",
+  "source": "sa-100",
+  "path": "suite/14-docs-productivity/sa-mdview"
+ },
+ {
+  "name": "sa-bn-text",
+  "category": "14-docs-productivity",
+  "source": "sa-100",
+  "path": "suite/14-docs-productivity/sa-bn-text"
+ },
+ {
+  "name": "sa-awake",
+  "category": "05-android",
+  "source": "sa-100",
+  "path": "suite/05-android/sa-awake"
+ },
+ {
+  "name": "sa-phantom",
+  "category": "05-android",
+  "source": "sa-100",
+  "path": "suite/05-android/sa-phantom"
+ },
+ {
+  "name": "sa-uptime",
+  "category": "09-system-process",
+  "source": "sa-100",
+  "path": "suite/09-system-process/sa-uptime"
+ },
+ {
+  "name": "sa-linkcheck",
+  "category": "02-web-api",
+  "source": "sa-100",
+  "path": "suite/02-web-api/sa-linkcheck"
+ },
+ {
+  "name": "sa-webhook",
+  "category": "02-web-api",
+  "source": "sa-100",
+  "path": "suite/02-web-api/sa-webhook"
+ },
+ {
+  "name": "sa-minify",
+  "category": "02-web-api",
+  "source": "sa-100",
+  "path": "suite/02-web-api/sa-minify"
+ },
+ {
+  "name": "sa-jwt",
+  "category": "02-web-api",
+  "source": "sa-100",
+  "path": "suite/02-web-api/sa-jwt"
+ },
+ {
+  "name": "sa-openapi",
+  "category": "02-web-api",
+  "source": "sa-100",
+  "path": "suite/02-web-api/sa-openapi"
+ },
+ {
+  "name": "sa-loc",
+  "category": "12-developer",
+  "source": "sa-100",
+  "path": "suite/12-developer/sa-loc"
+ },
+ {
+  "name": "sa-snippet",
+  "category": "14-docs-productivity",
+  "source": "sa-100",
+  "path": "suite/14-docs-productivity/sa-snippet"
+ },
+ {
+  "name": "sa-ff",
+  "category": "12-developer",
+  "source": "sa-100",
+  "path": "suite/12-developer/sa-ff"
+ },
+ {
+  "name": "sa-changelog",
+  "category": "10-git",
+  "source": "sa-100",
+  "path": "suite/10-git/sa-changelog"
+ },
+ {
+  "name": "sa-git-backup",
+  "category": "10-git",
+  "source": "sa-100",
+  "path": "suite/10-git/sa-git-backup"
+ },
+ {
+  "name": "sa-csv2db",
+  "category": "07-data-database",
+  "source": "sa-100",
+  "path": "suite/07-data-database/sa-csv2db"
+ },
+ {
+  "name": "sa-crashsum",
+  "category": "08-logs-monitoring",
+  "source": "sa-100",
+  "path": "suite/08-logs-monitoring/sa-crashsum"
+ },
+ {
+  "name": "sa-res-check",
+  "category": "05-android",
+  "source": "sa-100",
+  "path": "suite/05-android/sa-res-check"
+ },
+ {
+  "name": "sa-ci-check",
+  "category": "11-devops-cloud",
+  "source": "sa-100",
+  "path": "suite/11-devops-cloud/sa-ci-check"
+ },
+ {
+  "name": "sa-profile-diff",
+  "category": "12-developer",
+  "source": "sa-100",
+  "path": "suite/12-developer/sa-profile-diff"
+ },
+ {
+  "name": "sa-docgen",
+  "category": "14-docs-productivity",
+  "source": "sa-100",
+  "path": "suite/14-docs-productivity/sa-docgen"
+ },
+ {
+  "name": "apkinfo",
+  "category": "05-android",
+  "source": "ltools",
+  "path": "suite/05-android/apkinfo"
+ },
+ {
+  "name": "b64tool",
+  "category": "04-reverse-binary",
+  "source": "ltools",
+  "path": "suite/04-reverse-binary/b64tool"
+ },
+ {
+  "name": "bin2c",
+  "category": "04-reverse-binary",
+  "source": "ltools",
+  "path": "suite/04-reverse-binary/bin2c"
+ },
+ {
+  "name": "bindiff",
+  "category": "04-reverse-binary",
+  "source": "ltools",
+  "path": "suite/04-reverse-binary/bindiff"
+ },
+ {
+  "name": "binpatch",
+  "category": "04-reverse-binary",
+  "source": "ltools",
+  "path": "suite/04-reverse-binary/binpatch"
+ },
+ {
+  "name": "bitview",
+  "category": "04-reverse-binary",
+  "source": "ltools",
+  "path": "suite/04-reverse-binary/bitview"
+ },
+ {
+  "name": "bytefreq",
+  "category": "04-reverse-binary",
+  "source": "ltools",
+  "path": "suite/04-reverse-binary/bytefreq"
+ },
+ {
+  "name": "carve",
+  "category": "04-reverse-binary",
+  "source": "ltools",
+  "path": "suite/04-reverse-binary/carve"
+ },
+ {
+  "name": "cryptoconst",
+  "category": "03-security-audit",
+  "source": "ltools",
+  "path": "suite/03-security-audit/cryptoconst"
+ },
+ {
+  "name": "dexinfo",
+  "category": "05-android",
+  "source": "ltools",
+  "path": "suite/05-android/dexinfo"
+ },
+ {
+  "name": "elfinfo",
+  "category": "04-reverse-binary",
+  "source": "ltools",
+  "path": "suite/04-reverse-binary/elfinfo"
+ },
+ {
+  "name": "entropy",
+  "category": "03-security-audit",
+  "source": "ltools",
+  "path": "suite/03-security-audit/entropy"
+ },
+ {
+  "name": "fileid",
+  "category": "04-reverse-binary",
+  "source": "ltools",
+  "path": "suite/04-reverse-binary/fileid"
+ },
+ {
+  "name": "hashall",
+  "category": "04-reverse-binary",
+  "source": "ltools",
+  "path": "suite/04-reverse-binary/hashall"
+ },
+ {
+  "name": "hexedit",
+  "category": "04-reverse-binary",
+  "source": "ltools",
+  "path": "suite/04-reverse-binary/hexedit"
+ },
+ {
+  "name": "hexview",
+  "category": "04-reverse-binary",
+  "source": "ltools",
+  "path": "suite/04-reverse-binary/hexview"
+ },
+ {
+  "name": "ipgrep",
+  "category": "01-recon-network",
+  "source": "ltools",
+  "path": "suite/01-recon-network/ipgrep"
+ },
+ {
+  "name": "machoinfo",
+  "category": "04-reverse-binary",
+  "source": "ltools",
+  "path": "suite/04-reverse-binary/machoinfo"
+ },
+ {
+  "name": "packerdet",
+  "category": "03-security-audit",
+  "source": "ltools",
+  "path": "suite/03-security-audit/packerdet"
+ },
+ {
+  "name": "peinfo",
+  "category": "04-reverse-binary",
+  "source": "ltools",
+  "path": "suite/04-reverse-binary/peinfo"
+ },
+ {
+  "name": "secdump",
+  "category": "04-reverse-binary",
+  "source": "ltools",
+  "path": "suite/04-reverse-binary/secdump"
+ },
+ {
+  "name": "strx",
+  "category": "04-reverse-binary",
+  "source": "ltools",
+  "path": "suite/04-reverse-binary/strx"
+ },
+ {
+  "name": "symlist",
+  "category": "04-reverse-binary",
+  "source": "ltools",
+  "path": "suite/04-reverse-binary/symlist"
+ },
+ {
+  "name": "urlgrep",
+  "category": "01-recon-network",
+  "source": "ltools",
+  "path": "suite/01-recon-network/urlgrep"
+ },
+ {
+  "name": "xorscan",
+  "category": "04-reverse-binary",
+  "source": "ltools",
+  "path": "suite/04-reverse-binary/xorscan"
+ },
+ {
+  "name": "codebase-metrics",
+  "category": "12-developer",
+  "source": "portfolio-b",
+  "path": "suite/12-developer/1501-codebase-metrics"
+ },
+ {
+  "name": "openapi-spec-validator",
+  "category": "02-web-api",
+  "source": "portfolio-b",
+  "path": "suite/02-web-api/1502-openapi-spec-validator"
+ },
+ {
+  "name": "api-contract-diff",
+  "category": "02-web-api",
+  "source": "portfolio-b",
+  "path": "suite/02-web-api/1503-api-contract-diff"
+ },
+ {
+  "name": "csv-data-profiler",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1504-csv-data-profiler"
+ },
+ {
+  "name": "sql-query-formatter",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1505-sql-query-formatter"
+ },
+ {
+  "name": "dataset-drift-monitor",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1506-dataset-drift-monitor"
+ },
+ {
+  "name": "ml-dataset-auditor",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1507-ml-dataset-auditor"
+ },
+ {
+  "name": "containerfile-auditor",
+  "category": "11-devops-cloud",
+  "source": "portfolio-b",
+  "path": "suite/11-devops-cloud/1508-containerfile-auditor"
+ },
+ {
+  "name": "kubernetes-manifest-auditor",
+  "category": "11-devops-cloud",
+  "source": "portfolio-b",
+  "path": "suite/11-devops-cloud/1509-kubernetes-manifest-auditor"
+ },
+ {
+  "name": "sbom-license-auditor",
+  "category": "03-security-audit",
+  "source": "portfolio-b",
+  "path": "suite/03-security-audit/1510-sbom-license-auditor"
+ },
+ {
+  "name": "json-schema-validator",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1511-json-schema-validator"
+ },
+ {
+  "name": "graphql-schema-inspector",
+  "category": "02-web-api",
+  "source": "portfolio-b",
+  "path": "suite/02-web-api/1512-graphql-schema-inspector"
+ },
+ {
+  "name": "db-migration-planner",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1513-db-migration-planner"
+ },
+ {
+  "name": "jsonl-dataset-validator",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1514-jsonl-dataset-validator"
+ },
+ {
+  "name": "feature-importance-report",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1515-feature-importance-report"
+ },
+ {
+  "name": "cloud-cost-estimator",
+  "category": "11-devops-cloud",
+  "source": "portfolio-b",
+  "path": "suite/11-devops-cloud/1516-cloud-cost-estimator"
+ },
+ {
+  "name": "terraform-policy-auditor",
+  "category": "11-devops-cloud",
+  "source": "portfolio-b",
+  "path": "suite/11-devops-cloud/1517-terraform-policy-auditor"
+ },
+ {
+  "name": "linux-journal-analyzer",
+  "category": "08-logs-monitoring",
+  "source": "portfolio-b",
+  "path": "suite/08-logs-monitoring/1518-linux-journal-analyzer"
+ },
+ {
+  "name": "markdown-link-auditor",
+  "category": "14-docs-productivity",
+  "source": "portfolio-b",
+  "path": "suite/14-docs-productivity/1519-markdown-link-auditor"
+ },
+ {
+  "name": "incident-timeline-builder",
+  "category": "08-logs-monitoring",
+  "source": "portfolio-b",
+  "path": "suite/08-logs-monitoring/1520-incident-timeline-builder"
+ },
+ {
+  "name": "git-change-risk",
+  "category": "10-git",
+  "source": "portfolio-b",
+  "path": "suite/10-git/1521-git-change-risk"
+ },
+ {
+  "name": "nginx-config-auditor",
+  "category": "11-devops-cloud",
+  "source": "portfolio-b",
+  "path": "suite/11-devops-cloud/1522-nginx-config-auditor"
+ },
+ {
+  "name": "api-latency-analyzer",
+  "category": "02-web-api",
+  "source": "portfolio-b",
+  "path": "suite/02-web-api/1523-api-latency-analyzer"
+ },
+ {
+  "name": "requirements-auditor",
+  "category": "12-developer",
+  "source": "portfolio-b",
+  "path": "suite/12-developer/1524-requirements-auditor"
+ },
+ {
+  "name": "env-file-auditor",
+  "category": "03-security-audit",
+  "source": "portfolio-b",
+  "path": "suite/03-security-audit/1525-env-file-auditor"
+ },
+ {
+  "name": "json-api-response-diff",
+  "category": "02-web-api",
+  "source": "portfolio-b",
+  "path": "suite/02-web-api/1526-json-api-response-diff"
+ },
+ {
+  "name": "log-redactor",
+  "category": "03-security-audit",
+  "source": "portfolio-b",
+  "path": "suite/03-security-audit/1527-log-redactor"
+ },
+ {
+  "name": "postgres-explain-summarizer",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1528-postgres-explain-summarizer"
+ },
+ {
+  "name": "csv-schema-drift",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1529-csv-schema-drift"
+ },
+ {
+  "name": "http-security-header-checker",
+  "category": "02-web-api",
+  "source": "portfolio-b",
+  "path": "suite/02-web-api/1530-http-security-header-checker"
+ },
+ {
+  "name": "gitignore-auditor",
+  "category": "10-git",
+  "source": "portfolio-b",
+  "path": "suite/10-git/1531-gitignore-auditor"
+ },
+ {
+  "name": "webhook-signature-verifier",
+  "category": "02-web-api",
+  "source": "portfolio-b",
+  "path": "suite/02-web-api/1532-webhook-signature-verifier"
+ },
+ {
+  "name": "jsonl-integrity-checker",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1533-jsonl-integrity-checker"
+ },
+ {
+  "name": "nginx-access-log-analyzer",
+  "category": "08-logs-monitoring",
+  "source": "portfolio-b",
+  "path": "suite/08-logs-monitoring/1534-nginx-access-log-analyzer"
+ },
+ {
+  "name": "cron-schedule-auditor",
+  "category": "09-system-process",
+  "source": "portfolio-b",
+  "path": "suite/09-system-process/1535-cron-schedule-auditor"
+ },
+ {
+  "name": "systemd-unit-auditor",
+  "category": "09-system-process",
+  "source": "portfolio-b",
+  "path": "suite/09-system-process/1536-systemd-unit-auditor"
+ },
+ {
+  "name": "python-venv-inspector",
+  "category": "12-developer",
+  "source": "portfolio-b",
+  "path": "suite/12-developer/1537-python-venv-inspector"
+ },
+ {
+  "name": "sql-migration-order-checker",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1538-sql-migration-order-checker"
+ },
+ {
+  "name": "backup-manifest-verifier",
+  "category": "06-files-archive",
+  "source": "portfolio-b",
+  "path": "suite/06-files-archive/1539-backup-manifest-verifier"
+ },
+ {
+  "name": "docker-context-auditor",
+  "category": "11-devops-cloud",
+  "source": "portfolio-b",
+  "path": "suite/11-devops-cloud/1540-docker-context-auditor"
+ },
+ {
+  "name": "dotenv-template-checker",
+  "category": "13-package-env",
+  "source": "portfolio-b",
+  "path": "suite/13-package-env/1541-dotenv-template-checker"
+ },
+ {
+  "name": "git-branch-policy-checker",
+  "category": "10-git",
+  "source": "portfolio-b",
+  "path": "suite/10-git/1542-git-branch-policy-checker"
+ },
+ {
+  "name": "markdown-reference-auditor",
+  "category": "14-docs-productivity",
+  "source": "portfolio-b",
+  "path": "suite/14-docs-productivity/1543-markdown-reference-auditor"
+ },
+ {
+  "name": "terraform-variable-auditor",
+  "category": "11-devops-cloud",
+  "source": "portfolio-b",
+  "path": "suite/11-devops-cloud/1544-terraform-variable-auditor"
+ },
+ {
+  "name": "python-import-boundary-checker",
+  "category": "12-developer",
+  "source": "portfolio-b",
+  "path": "suite/12-developer/1545-python-import-boundary-checker"
+ },
+ {
+  "name": "release-note-assembler",
+  "category": "11-devops-cloud",
+  "source": "portfolio-b",
+  "path": "suite/11-devops-cloud/1546-release-note-assembler"
+ },
+ {
+  "name": "disk-usage-inventory",
+  "category": "06-files-archive",
+  "source": "portfolio-b",
+  "path": "suite/06-files-archive/1547-disk-usage-inventory"
+ },
+ {
+  "name": "tls-certificate-inspector",
+  "category": "01-recon-network",
+  "source": "portfolio-b",
+  "path": "suite/01-recon-network/1548-tls-certificate-inspector"
+ },
+ {
+  "name": "sqlite-integrity-inspector",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1549-sqlite-integrity-inspector"
+ },
+ {
+  "name": "http-access-log-summarizer",
+  "category": "08-logs-monitoring",
+  "source": "portfolio-b",
+  "path": "suite/08-logs-monitoring/1550-http-access-log-summarizer"
+ },
+ {
+  "name": "yaml-structure-checker",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1551-yaml-structure-checker"
+ },
+ {
+  "name": "dockerfile-policy-checker",
+  "category": "11-devops-cloud",
+  "source": "portfolio-b",
+  "path": "suite/11-devops-cloud/1552-dockerfile-policy-checker"
+ },
+ {
+  "name": "env-var-usage-auditor",
+  "category": "13-package-env",
+  "source": "portfolio-b",
+  "path": "suite/13-package-env/1553-env-var-usage-auditor"
+ },
+ {
+  "name": "npm-lockfile-inspector",
+  "category": "12-developer",
+  "source": "portfolio-b",
+  "path": "suite/12-developer/1554-npm-lockfile-inspector"
+ },
+ {
+  "name": "pyproject-metadata-checker",
+  "category": "12-developer",
+  "source": "portfolio-b",
+  "path": "suite/12-developer/1555-pyproject-metadata-checker"
+ },
+ {
+  "name": "git-large-file-finder",
+  "category": "10-git",
+  "source": "portfolio-b",
+  "path": "suite/10-git/1556-git-large-file-finder"
+ },
+ {
+  "name": "url-list-normalizer",
+  "category": "01-recon-network",
+  "source": "portfolio-b",
+  "path": "suite/01-recon-network/1557-url-list-normalizer"
+ },
+ {
+  "name": "json-schema-sample-checker",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1558-json-schema-sample-checker"
+ },
+ {
+  "name": "log-timestamp-auditor",
+  "category": "08-logs-monitoring",
+  "source": "portfolio-b",
+  "path": "suite/08-logs-monitoring/1559-log-timestamp-auditor"
+ },
+ {
+  "name": "sha256-manifest-tool",
+  "category": "06-files-archive",
+  "source": "portfolio-b",
+  "path": "suite/06-files-archive/1560-sha256-manifest-tool"
+ },
+ {
+  "name": "yaml-duplicate-key-auditor",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1561-yaml-duplicate-key-auditor"
+ },
+ {
+  "name": "semver-compatibility-checker",
+  "category": "12-developer",
+  "source": "portfolio-b",
+  "path": "suite/12-developer/1562-semver-compatibility-checker"
+ },
+ {
+  "name": "data-privacy-scanner",
+  "category": "03-security-audit",
+  "source": "portfolio-b",
+  "path": "suite/03-security-audit/1563-data-privacy-scanner"
+ },
+ {
+  "name": "cloud-init-config-auditor",
+  "category": "11-devops-cloud",
+  "source": "portfolio-b",
+  "path": "suite/11-devops-cloud/1564-cloud-init-config-auditor"
+ },
+ {
+  "name": "shell-script-policy-checker",
+  "category": "12-developer",
+  "source": "portfolio-b",
+  "path": "suite/12-developer/1565-shell-script-policy-checker"
+ },
+ {
+  "name": "prometheus-rule-auditor",
+  "category": "08-logs-monitoring",
+  "source": "portfolio-b",
+  "path": "suite/08-logs-monitoring/1566-prometheus-rule-auditor"
+ },
+ {
+  "name": "otel-trace-summarizer",
+  "category": "08-logs-monitoring",
+  "source": "portfolio-b",
+  "path": "suite/08-logs-monitoring/1567-otel-trace-summarizer"
+ },
+ {
+  "name": "source-license-header-checker",
+  "category": "03-security-audit",
+  "source": "portfolio-b",
+  "path": "suite/03-security-audit/1568-source-license-header-checker"
+ },
+ {
+  "name": "har-performance-analyzer",
+  "category": "02-web-api",
+  "source": "portfolio-b",
+  "path": "suite/02-web-api/1569-har-performance-analyzer"
+ },
+ {
+  "name": "sql-migration-checksum",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1570-sql-migration-checksum"
+ },
+ {
+  "name": "github-actions-permission-auditor",
+  "category": "11-devops-cloud",
+  "source": "portfolio-b",
+  "path": "suite/11-devops-cloud/1571-github-actions-permission-auditor"
+ },
+ {
+  "name": "compose-port-conflict-checker",
+  "category": "11-devops-cloud",
+  "source": "portfolio-b",
+  "path": "suite/11-devops-cloud/1572-compose-port-conflict-checker"
+ },
+ {
+  "name": "python-wheel-metadata-inspector",
+  "category": "12-developer",
+  "source": "portfolio-b",
+  "path": "suite/12-developer/1573-python-wheel-metadata-inspector"
+ },
+ {
+  "name": "csv-encoding-detector",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1574-csv-encoding-detector"
+ },
+ {
+  "name": "sqlite-query-plan-checker",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1575-sqlite-query-plan-checker"
+ },
+ {
+  "name": "sbom-format-normalizer",
+  "category": "03-security-audit",
+  "source": "portfolio-b",
+  "path": "suite/03-security-audit/1576-sbom-format-normalizer"
+ },
+ {
+  "name": "github-release-asset-inventory",
+  "category": "11-devops-cloud",
+  "source": "portfolio-b",
+  "path": "suite/11-devops-cloud/1577-github-release-asset-inventory"
+ },
+ {
+  "name": "systemd-timer-inspector",
+  "category": "09-system-process",
+  "source": "portfolio-b",
+  "path": "suite/09-system-process/1578-systemd-timer-inspector"
+ },
+ {
+  "name": "http-cache-header-auditor",
+  "category": "02-web-api",
+  "source": "portfolio-b",
+  "path": "suite/02-web-api/1579-http-cache-header-auditor"
+ },
+ {
+  "name": "python-dependency-license-report",
+  "category": "03-security-audit",
+  "source": "portfolio-b",
+  "path": "suite/03-security-audit/1580-python-dependency-license-report"
+ },
+ {
+  "name": "graphql-cost-analyzer",
+  "category": "02-web-api",
+  "source": "portfolio-b",
+  "path": "suite/02-web-api/1581-graphql-cost-analyzer"
+ },
+ {
+  "name": "kubernetes-resource-auditor",
+  "category": "11-devops-cloud",
+  "source": "portfolio-b",
+  "path": "suite/11-devops-cloud/1582-kubernetes-resource-auditor"
+ },
+ {
+  "name": "python-deprecation-scanner",
+  "category": "12-developer",
+  "source": "portfolio-b",
+  "path": "suite/12-developer/1583-python-deprecation-scanner"
+ },
+ {
+  "name": "otel-metric-validator",
+  "category": "08-logs-monitoring",
+  "source": "portfolio-b",
+  "path": "suite/08-logs-monitoring/1584-otel-metric-validator"
+ },
+ {
+  "name": "postgres-dsn-linter",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1585-postgres-dsn-linter"
+ },
+ {
+  "name": "archive-member-auditor",
+  "category": "06-files-archive",
+  "source": "portfolio-b",
+  "path": "suite/06-files-archive/1586-archive-member-auditor"
+ },
+ {
+  "name": "terraform-plan-summarizer",
+  "category": "11-devops-cloud",
+  "source": "portfolio-b",
+  "path": "suite/11-devops-cloud/1587-terraform-plan-summarizer"
+ },
+ {
+  "name": "oci-image-reference-linter",
+  "category": "11-devops-cloud",
+  "source": "portfolio-b",
+  "path": "suite/11-devops-cloud/1588-oci-image-reference-linter"
+ },
+ {
+  "name": "csp-policy-analyzer",
+  "category": "02-web-api",
+  "source": "portfolio-b",
+  "path": "suite/02-web-api/1589-csp-policy-analyzer"
+ },
+ {
+  "name": "structured-log-schema-validator",
+  "category": "08-logs-monitoring",
+  "source": "portfolio-b",
+  "path": "suite/08-logs-monitoring/1590-structured-log-schema-validator"
+ },
+ {
+  "name": "ini-config-auditor",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1591-ini-config-auditor"
+ },
+ {
+  "name": "redis-config-linter",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1592-redis-config-linter"
+ },
+ {
+  "name": "http-method-matrix",
+  "category": "02-web-api",
+  "source": "portfolio-b",
+  "path": "suite/02-web-api/1593-http-method-matrix"
+ },
+ {
+  "name": "junit-report-summarizer",
+  "category": "12-developer",
+  "source": "portfolio-b",
+  "path": "suite/12-developer/1594-junit-report-summarizer"
+ },
+ {
+  "name": "git-submodule-auditor",
+  "category": "10-git",
+  "source": "portfolio-b",
+  "path": "suite/10-git/1595-git-submodule-auditor"
+ },
+ {
+  "name": "dns-zonefile-linter",
+  "category": "01-recon-network",
+  "source": "portfolio-b",
+  "path": "suite/01-recon-network/1596-dns-zonefile-linter"
+ },
+ {
+  "name": "oci-layout-inspector",
+  "category": "11-devops-cloud",
+  "source": "portfolio-b",
+  "path": "suite/11-devops-cloud/1597-oci-layout-inspector"
+ },
+ {
+  "name": "sqlite-foreign-key-auditor",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1598-sqlite-foreign-key-auditor"
+ },
+ {
+  "name": "openapi-operation-coverage",
+  "category": "02-web-api",
+  "source": "portfolio-b",
+  "path": "suite/02-web-api/1599-openapi-operation-coverage"
+ },
+ {
+  "name": "ansible-inventory-validator",
+  "category": "11-devops-cloud",
+  "source": "portfolio-b",
+  "path": "suite/11-devops-cloud/1600-ansible-inventory-validator"
+ },
+ {
+  "name": "graphql-operation-inventory",
+  "category": "02-web-api",
+  "source": "portfolio-b",
+  "path": "suite/02-web-api/1601-graphql-operation-inventory"
+ },
+ {
+  "name": "k8s-secret-reference-auditor",
+  "category": "11-devops-cloud",
+  "source": "portfolio-b",
+  "path": "suite/11-devops-cloud/1602-k8s-secret-reference-auditor"
+ },
+ {
+  "name": "python-asyncio-task-inspector",
+  "category": "12-developer",
+  "source": "portfolio-b",
+  "path": "suite/12-developer/1603-python-asyncio-task-inspector"
+ },
+ {
+  "name": "postgres-explain-json-report",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1604-postgres-explain-json-report"
+ },
+ {
+  "name": "git-commit-message-linter",
+  "category": "10-git",
+  "source": "portfolio-b",
+  "path": "suite/10-git/1605-git-commit-message-linter"
+ },
+ {
+  "name": "sarif-finding-deduplicator",
+  "category": "03-security-audit",
+  "source": "portfolio-b",
+  "path": "suite/03-security-audit/1606-sarif-finding-deduplicator"
+ },
+ {
+  "name": "oci-layer-size-analyzer",
+  "category": "11-devops-cloud",
+  "source": "portfolio-b",
+  "path": "suite/11-devops-cloud/1607-oci-layer-size-analyzer"
+ },
+ {
+  "name": "pem-bundle-inspector",
+  "category": "03-security-audit",
+  "source": "portfolio-b",
+  "path": "suite/03-security-audit/1608-pem-bundle-inspector"
+ },
+ {
+  "name": "maven-pom-dependency-auditor",
+  "category": "12-developer",
+  "source": "portfolio-b",
+  "path": "suite/12-developer/1609-maven-pom-dependency-auditor"
+ },
+ {
+  "name": "nginx-upstream-config-auditor",
+  "category": "11-devops-cloud",
+  "source": "portfolio-b",
+  "path": "suite/11-devops-cloud/1610-nginx-upstream-config-auditor"
+ },
+ {
+  "name": "git-note-ref-auditor",
+  "category": "10-git",
+  "source": "portfolio-b",
+  "path": "suite/10-git/1611-git-note-ref-auditor"
+ },
+ {
+  "name": "markdown-table-validator",
+  "category": "14-docs-productivity",
+  "source": "portfolio-b",
+  "path": "suite/14-docs-productivity/1612-markdown-table-validator"
+ },
+ {
+  "name": "python-wheel-tag-inspector",
+  "category": "12-developer",
+  "source": "portfolio-b",
+  "path": "suite/12-developer/1613-python-wheel-tag-inspector"
+ },
+ {
+  "name": "postgres-pool-estimator",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1614-postgres-pool-estimator"
+ },
+ {
+  "name": "env-example-sync-checker",
+  "category": "13-package-env",
+  "source": "portfolio-b",
+  "path": "suite/13-package-env/1615-env-example-sync-checker"
+ },
+ {
+  "name": "compose-profile-auditor",
+  "category": "11-devops-cloud",
+  "source": "portfolio-b",
+  "path": "suite/11-devops-cloud/1616-compose-profile-auditor"
+ },
+ {
+  "name": "junit-flaky-test-detector",
+  "category": "12-developer",
+  "source": "portfolio-b",
+  "path": "suite/12-developer/1617-junit-flaky-test-detector"
+ },
+ {
+  "name": "csv-null-pattern-reporter",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1618-csv-null-pattern-reporter"
+ },
+ {
+  "name": "http-date-header-checker",
+  "category": "02-web-api",
+  "source": "portfolio-b",
+  "path": "suite/02-web-api/1619-http-date-header-checker"
+ },
+ {
+  "name": "file-dedup-inventory",
+  "category": "06-files-archive",
+  "source": "portfolio-b",
+  "path": "suite/06-files-archive/1620-file-dedup-inventory"
+ },
+ {
+  "name": "git-lfs-pointer-auditor",
+  "category": "10-git",
+  "source": "portfolio-b",
+  "path": "suite/10-git/1621-git-lfs-pointer-auditor"
+ },
+ {
+  "name": "markdown-frontmatter-validator",
+  "category": "14-docs-productivity",
+  "source": "portfolio-b",
+  "path": "suite/14-docs-productivity/1622-markdown-frontmatter-validator"
+ },
+ {
+  "name": "python-requirements-lock-diff",
+  "category": "12-developer",
+  "source": "portfolio-b",
+  "path": "suite/12-developer/1623-python-requirements-lock-diff"
+ },
+ {
+  "name": "postgres-index-inventory",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1624-postgres-index-inventory"
+ },
+ {
+  "name": "docker-compose-service-map",
+  "category": "11-devops-cloud",
+  "source": "portfolio-b",
+  "path": "suite/11-devops-cloud/1625-docker-compose-service-map"
+ },
+ {
+  "name": "semver-range-explainer",
+  "category": "12-developer",
+  "source": "portfolio-b",
+  "path": "suite/12-developer/1626-semver-range-explainer"
+ },
+ {
+  "name": "junit-test-suite-trend",
+  "category": "12-developer",
+  "source": "portfolio-b",
+  "path": "suite/12-developer/1627-junit-test-suite-trend"
+ },
+ {
+  "name": "csv-foreign-key-validator",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1628-csv-foreign-key-validator"
+ },
+ {
+  "name": "http-cookie-policy-auditor",
+  "category": "02-web-api",
+  "source": "portfolio-b",
+  "path": "suite/02-web-api/1629-http-cookie-policy-auditor"
+ },
+ {
+  "name": "archive-member-path-auditor",
+  "category": "06-files-archive",
+  "source": "portfolio-b",
+  "path": "suite/06-files-archive/1630-archive-member-path-auditor"
+ },
+ {
+  "name": "git-worktree-inventory",
+  "category": "10-git",
+  "source": "portfolio-b",
+  "path": "suite/10-git/1631-git-worktree-inventory"
+ },
+ {
+  "name": "python-ast-complexity-report",
+  "category": "12-developer",
+  "source": "portfolio-b",
+  "path": "suite/12-developer/1632-python-ast-complexity-report"
+ },
+ {
+  "name": "toml-config-diff",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1633-toml-config-diff"
+ },
+ {
+  "name": "docker-compose-env-auditor",
+  "category": "11-devops-cloud",
+  "source": "portfolio-b",
+  "path": "suite/11-devops-cloud/1634-docker-compose-env-auditor"
+ },
+ {
+  "name": "postgres-role-grant-report",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1635-postgres-role-grant-report"
+ },
+ {
+  "name": "npm-package-json-auditor",
+  "category": "12-developer",
+  "source": "portfolio-b",
+  "path": "suite/12-developer/1636-npm-package-json-auditor"
+ },
+ {
+  "name": "kubernetes-label-policy-checker",
+  "category": "11-devops-cloud",
+  "source": "portfolio-b",
+  "path": "suite/11-devops-cloud/1637-kubernetes-label-policy-checker"
+ },
+ {
+  "name": "jsonl-record-selector",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1638-jsonl-record-selector"
+ },
+ {
+  "name": "release-artifact-checksum",
+  "category": "06-files-archive",
+  "source": "portfolio-b",
+  "path": "suite/06-files-archive/1639-release-artifact-checksum"
+ },
+ {
+  "name": "python-public-api-inventory",
+  "category": "12-developer",
+  "source": "portfolio-b",
+  "path": "suite/12-developer/1640-python-public-api-inventory"
+ },
+ {
+  "name": "git-tag-auditor",
+  "category": "10-git",
+  "source": "portfolio-b",
+  "path": "suite/10-git/1641-git-tag-auditor"
+ },
+ {
+  "name": "python-import-graph",
+  "category": "12-developer",
+  "source": "portfolio-b",
+  "path": "suite/12-developer/1642-python-import-graph"
+ },
+ {
+  "name": "yaml-anchor-reference-checker",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1643-yaml-anchor-reference-checker"
+ },
+ {
+  "name": "postgres-schema-drift-report",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1644-postgres-schema-drift-report"
+ },
+ {
+  "name": "npm-script-inventory",
+  "category": "12-developer",
+  "source": "portfolio-b",
+  "path": "suite/12-developer/1645-npm-script-inventory"
+ },
+ {
+  "name": "kubernetes-image-policy-auditor",
+  "category": "11-devops-cloud",
+  "source": "portfolio-b",
+  "path": "suite/11-devops-cloud/1646-kubernetes-image-policy-auditor"
+ },
+ {
+  "name": "jsonl-schema-profiler",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1647-jsonl-schema-profiler"
+ },
+ {
+  "name": "http-link-status-cache",
+  "category": "02-web-api",
+  "source": "portfolio-b",
+  "path": "suite/02-web-api/1648-http-link-status-cache"
+ },
+ {
+  "name": "python-license-metadata-auditor",
+  "category": "03-security-audit",
+  "source": "portfolio-b",
+  "path": "suite/03-security-audit/1649-python-license-metadata-auditor"
+ },
+ {
+  "name": "release-version-consistency-checker",
+  "category": "11-devops-cloud",
+  "source": "portfolio-b",
+  "path": "suite/11-devops-cloud/1650-release-version-consistency-checker"
+ },
+ {
+  "name": "git-branch-protection-auditor",
+  "category": "10-git",
+  "source": "portfolio-b",
+  "path": "suite/10-git/1651-git-branch-protection-auditor",
+  "status": "needs-tests"
+ },
+ {
+  "name": "python-type-annotation-auditor",
+  "category": "12-developer",
+  "source": "portfolio-b",
+  "path": "suite/12-developer/1652-python-type-annotation-auditor",
+  "status": "needs-tests"
+ },
+ {
+  "name": "toml-duplicate-key-preflight",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1653-toml-duplicate-key-preflight",
+  "status": "needs-tests"
+ },
+ {
+  "name": "postgres-query-readonly-checker",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1654-postgres-query-readonly-checker",
+  "status": "needs-tests"
+ },
+ {
+  "name": "npm-lockfile-metadata-auditor",
+  "category": "12-developer",
+  "source": "portfolio-b",
+  "path": "suite/12-developer/1655-npm-lockfile-metadata-auditor",
+  "status": "needs-tests"
+ },
+ {
+  "name": "kubernetes-resource-limit-auditor",
+  "category": "11-devops-cloud",
+  "source": "portfolio-b",
+  "path": "suite/11-devops-cloud/1656-kubernetes-resource-limit-auditor",
+  "status": "needs-tests"
+ },
+ {
+  "name": "json-schema-required-field-checker",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1657-json-schema-required-field-checker",
+  "status": "needs-tests"
+ },
+ {
+  "name": "csv-column-profile",
+  "category": "07-data-database",
+  "source": "portfolio-b",
+  "path": "suite/07-data-database/1658-csv-column-profile",
+  "status": "needs-tests"
+ },
+ {
+  "name": "http-security-header-checker",
+  "category": "02-web-api",
+  "source": "portfolio-b",
+  "path": "suite/02-web-api/1659-http-security-header-checker",
+  "status": "needs-tests"
+ },
+ {
+  "name": "release-notes-fragment-builder",
+  "category": "11-devops-cloud",
+  "source": "portfolio-b",
+  "path": "suite/11-devops-cloud/1660-release-notes-fragment-builder",
+  "status": "needs-tests"
+ }
+]

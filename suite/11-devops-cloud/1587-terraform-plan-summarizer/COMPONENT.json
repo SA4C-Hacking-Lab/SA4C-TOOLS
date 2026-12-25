@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1587,
+  "name": "terraform-plan-summarizer",
+  "language": "python",
+  "entrypoint": "terraform_plan_summarizer.py",
+  "description": "Summarize Terraform plan JSON action counts and resource addresses.",
+  "dependencies": []
+}

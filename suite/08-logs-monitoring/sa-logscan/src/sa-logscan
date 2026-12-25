@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""sa-logscan: summarise errors and warnings in log files. Read-only."""
+import argparse, gzip, json, re, sys, zlib
+
+VERSION = "1.0.0"
+MAX_LINE = 8192
+MAX_GROUPS = 10000
+RANK = {"warn": 1, "error": 2, "fatal": 3}
+LOGCAT = re.compile(r"^(?:\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+\d+\s+\d+\s+([VDIWEF])\s|([VDIWEF])/)")
+LEVELS = (
+    ("fatal", re.compile(r"\b(?:FATAL|CRITICAL|PANIC)\b|(?i:\blevel[\"']?\s*[=:]\s*[\"']?(?:fatal|critical))")),
+    ("error", re.compile(r"\b(?:ERROR|ERR|SEVERE)\b|\b[A-Za-z_.]*(?:Error|Exception):|"
+                         r"(?i:\berror(?::|\])|\blevel[\"']?\s*[=:]\s*[\"']?error)")),
+    ("warn", re.compile(r"\b(?:WARN|WARNING)\b|\b[A-Za-z_.]*Warning:|"
+                        r"(?i:\bwarn(?:ing)?(?::|\])|\blevel[\"']?\s*[=:]\s*[\"']?warn)")),
+)
+TIMESTAMP = re.compile(r"^\W*(?:\d{4}-\d\d-\d\d[T ]|\d\d-\d\d |[A-Z][a-z]{2} [ \d]\d )?\d\d:\d\d:\d\d(?:[.,]\d+)?(?:Z|[+-]\d\d:?\d\d)?\W*")
+VARIABLE = (
+    (re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"), "<id>"),
+    (re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b"), "<ip>"),
+    (re.compile(r"\b0x[0-9a-fA-F]+\b|\b(?=[0-9a-f]*\d)[0-9a-f]{8,}\b"), "<hex>"),
+    (re.compile(r"\d+"), "<n>"),
+)
+
+
+def level_of(line):
+    m = LOGCAT.match(line)
+    if m:
+        return {"W": "warn", "E": "error", "F": "fatal"}.get(m.group(1) or m.group(2))
+    for name, pattern in LEVELS:
+        if pattern.search(line):
+            return name
+    return None
+
+
+def signature(line):
+    text = TIMESTAMP.sub("", line, count=1)
+    for pattern, mark in VARIABLE:
+        text = pattern.sub(mark, text)
+    return " ".join(text.split())[:300]
+
+
+def lines(path):
+    if path == "-":
+        stream = sys.stdin.buffer
+    else:
+        stream = gzip.open(path, "rb") if path.endswith(".gz") else open(path, "rb")
+    try:
+        while True:
+            raw = stream.readline(MAX_LINE)
+            if not raw:
+                return
+            rest = raw
+            while rest and not rest.endswith(b"\n"):  # drop the tail of a very long line
+                rest = stream.readline(MAX_LINE)
+            yield raw.decode("utf-8", "replace").rstrip("\r\n")
+    finally:
+        if path != "-":
+            stream.close()
+
+
+def scan(paths, minimum, contains=None):
+    groups, totals, state = {}, {"warn": 0, "error": 0, "fatal": 0}, {"lines": 0, "dropped": 0, "errors": []}
+    for path in paths:
+        try:
+            for number, line in enumerate(lines(path), 1):
+                state["lines"] += 1
+                level = level_of(line)
+                if level is None or RANK[level] < RANK[minimum]:
+                    continue
+                if contains and contains.casefold() not in line.casefold():
+                    continue
+                totals[level] += 1
+                key = (level, signature(line))
+                group = groups.get(key)
+                if group is None:
+                    if len(groups) >= MAX_GROUPS:
+                        state["dropped"] += 1
+                        continue
+                    group = groups[key] = {"level": level, "count": 0, "file": path, "line": number, "sample": line[:300]}
+                group["count"] += 1
+        except (OSError, EOFError, zlib.error) as e:
+            state["errors"].append("%s: %s" % (path, e))
+    ordered = sorted(groups.values(), key=lambda g: (-RANK[g["level"]], -g["count"]))
+    return ordered, totals, state
+
+
+def safe(text):
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in text)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(
+        prog="sa-logscan", description="Group repeated errors in logs (plain or .gz). '-' is standard input.",
+        epilog="Exit codes: 0 nothing found, 1 findings, 2 a file could not be read.")
+    p.add_argument("files", nargs="+")
+    p.add_argument("-l", "--level", choices=sorted(RANK, key=RANK.get), default="warn", help="lowest level to count")
+    p.add_argument("-g", "--grep", metavar="TEXT", help="only lines containing TEXT")
+    p.add_argument("-n", "--top", type=int, default=20, help="groups to show, 0 for all")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--version", action="version", version="sa-logscan " + VERSION)
+    a = p.parse_args(argv)
+    if a.top < 0:
+        p.error("--top cannot be negative")
+    groups, totals, state = scan(a.files, a.level, a.grep)
+    shown = groups[:a.top] if a.top else groups
+    if a.json:
+        print(json.dumps({"totals": totals, "groups": shown, **state}))
+    else:
+        for g in shown:
+            print("%6d x %-5s %s:%d\n         %s" % (g["count"], g["level"], safe(g["file"]), g["line"], safe(g["sample"])))
+        print("%d line(s): %d fatal, %d error, %d warning; %d group(s)%s" % (
+            state["lines"], totals["fatal"], totals["error"], totals["warn"], len(groups),
+            "" if len(shown) == len(groups) else ", %d shown" % len(shown)))
+    if state["dropped"]:
+        print("sa-logscan: too many different messages; %d not grouped" % state["dropped"], file=sys.stderr)
+    for e in state["errors"]:
+        print("sa-logscan: " + safe(e), file=sys.stderr)
+    return 2 if state["errors"] else (1 if groups else 0)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

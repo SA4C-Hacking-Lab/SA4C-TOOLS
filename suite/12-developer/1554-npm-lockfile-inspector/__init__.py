@@ -1,0 +1,1 @@
+"""NPM Lockfile Inspector."""

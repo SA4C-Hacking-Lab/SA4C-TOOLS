@@ -1,0 +1,33 @@
+{
+  "package_id": 1501,
+  "name": "codebase-metrics",
+  "stable_identifier": "org.sa4c.portfolio-b.codebase-metrics",
+  "version": "0.1.0",
+  "category": "Programming Language & Development Tools",
+  "description": "Measure source-tree size, language mix, comment/blank/code lines, and Python symbol counts without modifying files.",
+  "license": "MIT",
+  "dependencies": [],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "architecture_compatibility": [
+    "any"
+  ],
+  "installation_metadata": {
+    "format_status": "PROVISIONAL",
+    "manager": "Portfolio A manager contract pending"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m codebase_metrics",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

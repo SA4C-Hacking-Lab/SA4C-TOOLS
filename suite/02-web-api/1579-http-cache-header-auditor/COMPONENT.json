@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1579,
+  "name": "http-cache-header-auditor",
+  "language": "python",
+  "entrypoint": "http_cache_header_auditor.py",
+  "description": "Review HTTP response headers for cache-control consistency and common sensitive-content risks.",
+  "dependencies": []
+}

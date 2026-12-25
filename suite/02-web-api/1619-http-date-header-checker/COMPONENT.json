@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1619,
+  "name": "http-date-header-checker",
+  "language": "python",
+  "entrypoint": "http_date_header_checker.py",
+  "description": "Validate HTTP-date header values against the RFC-compliant IMF-fixdate format.",
+  "dependencies": []
+}

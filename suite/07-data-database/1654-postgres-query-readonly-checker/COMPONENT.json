@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": 1654,
+  "name": "postgres-query-readonly-checker",
+  "title": "PostgreSQL read-only query checker",
+  "description": "Conservatively reject SQL statements outside a small read-only SELECT/CTE allowlist.",
+  "category": "defensive-development-tooling",
+  "language": "Python",
+  "entrypoint": "python -m postgres_query_readonly_checker",
+  "status": "provisional",
+  "integration": "Portfolio B; validate against Portfolio A registry/schema before integration",
+  "capabilities": [
+    "SELECT/WITH allowlist gate",
+    "Common mutation keyword scan",
+    "Multi-statement rejection"
+  ],
+  "limitations": "Heuristic text check only: SQL dialect features, functions with side effects, quoted identifiers, and procedural constructs may evade or trigger checks. Enforce read-only roles at the database."
+}

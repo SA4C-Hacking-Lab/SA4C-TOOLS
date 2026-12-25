@@ -1,0 +1,32 @@
+{
+  "package_id": 1533,
+  "name": "jsonl-integrity-checker",
+  "stable_identifier": "org.sa4c.portfolio-b.jsonl-integrity-checker",
+  "version": "0.1.0",
+  "category": "Data Engineering Applications",
+  "description": "Validate JSON Lines records, report malformed line numbers, and optionally produce a deterministic SHA-256 digest.",
+  "license": "MIT",
+  "dependencies": [],
+  "architecture_compatibility": [
+    "any"
+  ],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "installation_metadata": {
+    "format_status": "PROVISIONAL"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m jsonl_integrity_checker",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

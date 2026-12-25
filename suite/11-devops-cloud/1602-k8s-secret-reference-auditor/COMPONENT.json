@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1602,
+  "name": "k8s-secret-reference-auditor",
+  "language": "python",
+  "entrypoint": "k8s_secret_reference_auditor.py",
+  "description": "Find Kubernetes Secret references in workload YAML text without exposing Secret values.",
+  "dependencies": []
+}

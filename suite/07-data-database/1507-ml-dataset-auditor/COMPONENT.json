@@ -1,0 +1,33 @@
+{
+  "package_id": 1507,
+  "name": "ml-dataset-auditor",
+  "stable_identifier": "org.sa4c.portfolio-b.ml-dataset-auditor",
+  "version": "0.1.0",
+  "category": "AI, Machine Learning & AI Productivity",
+  "description": "Audit a CSV training dataset for target imbalance, duplicate rows, missing values, and high-cardinality columns.",
+  "license": "MIT",
+  "dependencies": [],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "architecture_compatibility": [
+    "any"
+  ],
+  "installation_metadata": {
+    "format_status": "PROVISIONAL",
+    "manager": "Portfolio A manager contract pending"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m ml_dataset_auditor",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

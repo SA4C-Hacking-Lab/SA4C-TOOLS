@@ -1,0 +1,1 @@
+{"id":"T024","name":"sa-apk-info","version":"1.0.0","package":"sa-apk-info","arch":"all","depends":["python"],"license":"Apache-2.0","third_party":[],"status":"complete-host-tested","device_tested":false}

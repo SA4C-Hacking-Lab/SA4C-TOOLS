@@ -1,0 +1,1 @@
+{"id":"T050","name":"sa-livereload","version":"1.0.0","package":"sa-livereload","arch":"all","depends":["python (>= 3.11)"],"license":"Apache-2.0","third_party":[],"status":"complete-host-tested","device_tested":false}

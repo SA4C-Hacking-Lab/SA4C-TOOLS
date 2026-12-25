@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1614,
+  "name": "postgres-pool-estimator",
+  "language": "python",
+  "entrypoint": "postgres_pool_estimator.py",
+  "description": "Estimate a conservative PostgreSQL connection pool budget across application instances.",
+  "dependencies": []
+}

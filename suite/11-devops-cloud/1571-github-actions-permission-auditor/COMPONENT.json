@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1571,
+  "name": "github-actions-permission-auditor",
+  "language": "python",
+  "entrypoint": "github_actions_permission_auditor.py",
+  "description": "Audit GitHub Actions workflow permissions and flag broad write access.",
+  "dependencies": []
+}

@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""sa-loc: lines of code by language."""
+import argparse, json, os, signal, sys
+
+VERSION = "1.0.0"
+SKIP = {".git", "node_modules", "__pycache__", ".venv", "venv", "build", "dist", "target"}
+LANGS = {".py": ("Python", "#"), ".sh": ("Shell", "#"), ".js": ("JavaScript", "//"), ".ts": ("TypeScript", "//"), ".java": ("Java", "//"),
+         ".kt": ("Kotlin", "//"), ".c": ("C", "//"), ".h": ("C header", "//"), ".cpp": ("C++", "//"), ".rs": ("Rust", "//"), ".go": ("Go", "//"),
+         ".html": ("HTML", "<!--"), ".css": ("CSS", "/*"), ".xml": ("XML", "<!--"), ".gd": ("GDScript", "#"), ".sql": ("SQL", "--")}
+BLOCK = {"//": ("/*", "*/"), "/*": ("/*", "*/"), "<!--": ("<!--", "-->")}
+
+
+def count(text, mark):
+    """(code, comment, blank). Only comments that start a line are counted as comments."""
+    code = comment = blank = 0
+    inside = None
+    for line in text.splitlines():
+        s = line.strip()
+        if not s:
+            blank += 1
+        elif inside:
+            comment += 1
+            if inside in s:
+                inside = None
+        elif mark in BLOCK and s.startswith(BLOCK[mark][0]):
+            comment += 1
+            start, end = BLOCK[mark]
+            if end not in s[len(start):]:
+                inside = end
+        elif mark != "/*" and s.startswith(mark) and not s.startswith("#!"):
+            comment += 1
+        else:
+            code += 1
+    return code, comment, blank
+
+
+def scan(root):
+    total = {}
+    for base, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in SKIP]
+        for f in files:
+            lang = LANGS.get(os.path.splitext(f)[1].lower())
+            path = os.path.join(base, f)
+            if not lang or os.path.islink(path):
+                continue
+            try:
+                if os.path.getsize(path) > 5 << 20:
+                    continue
+                with open(path, encoding="utf-8", errors="replace") as h:
+                    result = count(h.read(), lang[1])
+            except OSError:
+                continue
+            row = total.setdefault(lang[0], [0, 0, 0, 0])
+            for i, v in enumerate((1, *result)):
+                row[i] += v
+    return total
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-loc", description="Count files, code, comment and blank lines.")
+    p.add_argument("--version", action="version", version="sa-loc " + VERSION)
+    p.add_argument("folder", nargs="?", default=".")
+    p.add_argument("--json", action="store_true")
+    a = p.parse_args(argv)
+    if not os.path.isdir(a.folder):
+        print("sa-loc: not a folder: %s" % a.folder, file=sys.stderr)
+        return 2
+    total = scan(a.folder)
+    if a.json:
+        print(json.dumps({k: dict(zip(("files", "code", "comment", "blank"), v)) for k, v in total.items()}))
+    else:
+        print("%-12s %6s %8s %8s %8s" % ("language", "files", "code", "comment", "blank"))
+        for name, v in sorted(total.items(), key=lambda x: -x[1][1]):
+            print("%-12s %6d %8d %8d %8d" % (name, *v))
+    return 0
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

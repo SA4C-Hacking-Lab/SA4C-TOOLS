@@ -1,0 +1,32 @@
+{
+  "package_id": 1519,
+  "name": "markdown-link-auditor",
+  "stable_identifier": "org.sa4c.portfolio-b.markdown-link-auditor",
+  "version": "0.1.0",
+  "category": "Documentation, Education & Learning Tools",
+  "description": "Extract Markdown links and flag malformed or duplicate destinations; it performs no network requests.",
+  "license": "MIT",
+  "dependencies": [],
+  "architecture_compatibility": [
+    "any"
+  ],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "installation_metadata": {
+    "format_status": "PROVISIONAL"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m markdown_link_auditor",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

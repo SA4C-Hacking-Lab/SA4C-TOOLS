@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""sa-serve: read-only static web server, local only by default."""
+import argparse, functools, html, http.server, io, os, sys, urllib.parse
+
+VERSION = "1.0.0"
+INDEXES = ("index.html", "index.htm")
+
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    server_version = "sa-serve/" + VERSION
+    sys_version = ""
+    local_only = True
+
+    def allowed(self, path):
+        """Inside the served folder, and no hidden name (before or after links)."""
+        real = os.path.realpath(path)
+        if os.path.commonpath([real, self.directory]) != self.directory:
+            return False
+        rel = os.path.relpath(real, self.directory)
+        return rel == "." or not any(p.startswith(".") for p in rel.split(os.sep))
+
+    def send_head(self):
+        if self.local_only:
+            host = self.headers.get("Host", "").rsplit(":", 1)[0]
+            if host not in ("localhost", "127.0.0.1"):
+                self.send_error(403, "Unknown Host header")  # blocks DNS rebinding
+                return None
+        parts = urllib.parse.unquote(self.path.split("?", 1)[0].split("#", 1)[0]).split("/")
+        path = self.translate_path(self.path)
+        checks = [path]
+        if os.path.isdir(path):
+            checks += [os.path.join(path, n) for n in INDEXES if os.path.lexists(os.path.join(path, n))]
+        if "\0" in path or any(p.startswith(".") for p in parts if p) or not all(map(self.allowed, checks)):
+            self.send_error(404, "File not found")
+            return None
+        return super().send_head()
+
+    def list_directory(self, path):
+        try:
+            names = sorted(os.listdir(path), key=str.lower)
+        except OSError:
+            self.send_error(404, "File not found")
+            return None
+        items = []
+        for name in names:
+            full = os.path.join(path, name)
+            if name.startswith(".") or not self.allowed(full):
+                continue
+            if os.path.isdir(full):
+                name += "/"
+            items.append('<li><a href="%s">%s</a></li>' % (
+                urllib.parse.quote(name, errors="surrogatepass"), html.escape(name)))
+        body = ("<!doctype html><meta charset=utf-8><title>Files</title><ul>%s</ul>"
+                % "".join(items)).encode("utf-8", "replace")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        return io.BytesIO(body)
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        super().end_headers()
+
+
+def make_server(directory, port, lan):
+    handler = functools.partial(Handler, directory=os.path.realpath(directory))
+    Handler.local_only = not lan
+    return http.server.ThreadingHTTPServer(("0.0.0.0" if lan else "127.0.0.1", port), handler)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-serve", description="Serve a folder for testing. Ctrl+C stops it.",
+                                epilog="Hidden files (.env, .git) are never served.")
+    p.add_argument("directory", nargs="?", default=".")
+    p.add_argument("-p", "--port", type=int, default=8000, help="0 picks a free port")
+    p.add_argument("--lan", action="store_true", help="let other devices on your network connect (no password)")
+    p.add_argument("--version", action="version", version="sa-serve " + VERSION)
+    a = p.parse_args(argv)
+    if not os.path.isdir(a.directory):
+        p.error("not a directory: %s" % a.directory)
+    if not 0 <= a.port <= 65535:
+        p.error("port must be 0-65535")
+    try:
+        server = make_server(a.directory, a.port, a.lan)
+    except OSError as e:
+        print("sa-serve: cannot use port %d: %s" % (a.port, e.strerror), file=sys.stderr)
+        return 1
+    print("Serving at http://127.0.0.1:%d/" % server.server_port, flush=True)
+    if a.lan:
+        print("sa-serve: warning: anyone on this network can read these files", file=sys.stderr, flush=True)
+    with server:
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            print("\nstopped")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

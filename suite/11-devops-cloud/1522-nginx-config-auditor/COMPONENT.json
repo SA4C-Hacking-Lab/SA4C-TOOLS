@@ -1,0 +1,32 @@
+{
+  "package_id": 1522,
+  "name": "nginx-config-auditor",
+  "stable_identifier": "org.sa4c.portfolio-b.nginx-config-auditor",
+  "version": "0.1.0",
+  "category": "Defensive Cybersecurity Applications",
+  "description": "Perform conservative read-only checks on NGINX configuration text for weak TLS, exposed server tokens, broad listening, and missing security headers.",
+  "license": "MIT",
+  "dependencies": [],
+  "architecture_compatibility": [
+    "any"
+  ],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "installation_metadata": {
+    "format_status": "PROVISIONAL"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m nginx_config_auditor",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

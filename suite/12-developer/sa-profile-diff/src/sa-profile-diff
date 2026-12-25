@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""sa-profile-diff: what changed between two dependency lock files."""
+import argparse, json, re, signal, sys, tomllib
+
+VERSION = "1.0.0"
+
+
+def read(path):
+    """{name: set of versions} from package-lock.json, Cargo.lock or pinned lines."""
+    with open(path, encoding="utf-8-sig") as f:
+        text = f.read(20 << 20)
+    out = {}
+    add = lambda n, v: out.setdefault(n, set()).add(v)
+    head = text.lstrip()[:1]
+    if head == "{":
+        data = json.loads(text)
+        if "packages" in data:
+            for key, item in data["packages"].items():
+                if key and "version" in item:
+                    add(key.split("node_modules/")[-1], item["version"])
+        else:
+            for name, item in data.get("dependencies", {}).items():
+                add(name, item.get("version", "?"))
+    elif "[[package]]" in text:
+        for item in tomllib.loads(text).get("package", []):
+            add(item["name"], item.get("version", "?"))
+    else:
+        for line in text.splitlines():
+            m = re.match(r"\s*([A-Za-z0-9@][\w.@/+-]*?)(?:==|\s+|/)([0-9][\w.+!~:-]*)", line)
+            if m and not line.lstrip().startswith("#"):
+                add(m.group(1), m.group(2))
+    if not out:
+        raise ValueError("no packages recognised in %s" % path)
+    return out
+
+
+def diff(old, new):
+    rows = [("+", n, "", ",".join(sorted(new[n]))) for n in new.keys() - old.keys()]
+    rows += [("-", n, ",".join(sorted(old[n])), "") for n in old.keys() - new.keys()]
+    rows += [("~", n, ",".join(sorted(old[n])), ",".join(sorted(new[n]))) for n in old.keys() & new.keys() if old[n] != new[n]]
+    return sorted(rows, key=lambda r: r[1])
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-profile-diff", description="Exit 0 same, 1 different.")
+    p.add_argument("--version", action="version", version="sa-profile-diff " + VERSION)
+    p.add_argument("old")
+    p.add_argument("new")
+    a = p.parse_args(argv)
+    try:
+        rows = diff(read(a.old), read(a.new))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        print("sa-profile-diff: %s" % e, file=sys.stderr)
+        return 2
+    for mark, name, was, now in rows:
+        print("%s %s %s" % (mark, name, "%s -> %s" % (was, now) if mark == "~" else was or now))
+    print("%d change(s)" % len(rows))
+    return 1 if rows else 0
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

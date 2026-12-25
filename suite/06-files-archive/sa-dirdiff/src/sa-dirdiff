@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""sa-dirdiff: show how two folders differ. Read-only."""
+import argparse, difflib, fnmatch, json, os, signal, stat, sys
+
+VERSION = "1.0.0"
+CHUNK = 1 << 20
+TEXT_LIMIT = 1 << 20
+
+
+class DiffError(Exception):
+    pass
+
+
+def safe(text):
+    return "".join(c if c.isprintable() else "?" for c in str(text))
+
+
+def scan(root, excludes):
+    """rel path -> ('file'|'dir'|'link'|'other', lstat, link target or None). Links are never followed."""
+    found = {}
+
+    def fail(error):
+        raise DiffError("cannot read %s (%s)" % (safe(error.filename), error.strerror))
+
+    for base, dirs, files in os.walk(root, onerror=fail):
+        for name in sorted(dirs + files):
+            full = os.path.join(base, name)
+            rel = os.path.relpath(full, root).replace(os.sep, "/")
+            if any(fnmatch.fnmatchcase(name, g) or fnmatch.fnmatchcase(rel, g) for g in excludes):
+                continue
+            st = os.lstat(full)
+            if stat.S_ISLNK(st.st_mode):
+                found[rel] = ("link", st, os.readlink(full))
+            elif stat.S_ISDIR(st.st_mode):
+                found[rel] = ("dir", st, None)
+            elif stat.S_ISREG(st.st_mode):
+                found[rel] = ("file", st, None)
+            else:
+                found[rel] = ("other", st, None)
+        dirs[:] = sorted(d for d in dirs if rel_ok(base, d, root, excludes))
+    return found
+
+
+def rel_ok(base, name, root, excludes):
+    full = os.path.join(base, name)
+    rel = os.path.relpath(full, root).replace(os.sep, "/")
+    return not os.path.islink(full) and not any(fnmatch.fnmatchcase(name, g) or fnmatch.fnmatchcase(rel, g) for g in excludes)
+
+
+def same_content(a, b):
+    with open(a, "rb") as fa, open(b, "rb") as fb:
+        while True:
+            x, y = fa.read(CHUNK), fb.read(CHUNK)
+            if x != y:
+                return False
+            if not x:
+                return True
+
+
+def compare(a_root, b_root, excludes, fast):
+    a, b = scan(a_root, excludes), scan(b_root, excludes)
+    result = {"only_a": [], "only_b": [], "different": [], "type": [], "mode": [], "same": 0}
+    for rel in sorted(set(a) | set(b)):
+        if rel not in b:
+            result["only_a"].append(rel)
+        elif rel not in a:
+            result["only_b"].append(rel)
+        else:
+            (ka, sa, ta), (kb, sb, tb) = a[rel], b[rel]
+            if ka != kb:
+                result["type"].append("%s: %s in A, %s in B" % (rel, ka, kb))
+            elif ka == "link":
+                if ta == tb:
+                    result["same"] += 1
+                else:
+                    result["different"].append(rel)
+            elif ka == "file":
+                pa, pb = os.path.join(a_root, *rel.split("/")), os.path.join(b_root, *rel.split("/"))
+                if sa.st_size != sb.st_size:
+                    differs = True
+                elif fast:
+                    differs = abs(sa.st_mtime_ns - sb.st_mtime_ns) > 2 * 10 ** 9
+                else:
+                    differs = not same_content(pa, pb)
+                if differs:
+                    result["different"].append(rel)
+                else:
+                    result["same"] += 1
+                    if (sa.st_mode & 0o111 != 0) != (sb.st_mode & 0o111 != 0):
+                        result["mode"].append(rel)
+            else:
+                result["same"] += 1
+    return result
+
+
+def text_diff(a_root, b_root, rel, limit):
+    pa, pb = os.path.join(a_root, *rel.split("/")), os.path.join(b_root, *rel.split("/"))
+    try:
+        if os.path.getsize(pa) > TEXT_LIMIT or os.path.getsize(pb) > TEXT_LIMIT:
+            return ["(file too large to show)"]
+        with open(pa, "rb") as fa, open(pb, "rb") as fb:
+            x, y = fa.read(), fb.read()
+        if b"\0" in x[:8192] or b"\0" in y[:8192]:
+            return ["(binary files differ)"]
+        lines = list(difflib.unified_diff(x.decode("utf-8", "replace").splitlines(), y.decode("utf-8", "replace").splitlines(),
+                                          "A/" + rel, "B/" + rel, lineterm="", n=2))
+    except OSError as e:
+        return ["(cannot read: %s)" % e.strerror]
+    return lines[:limit] + (["... (%d more lines)" % (len(lines) - limit)] if len(lines) > limit else [])
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(
+        prog="sa-dirdiff", description="Compare folder A with folder B. Nothing is changed.",
+        epilog="By default file contents are compared byte by byte (not dates). "
+               "Exit codes: 0 identical, 1 differences, 2 error.")
+    p.add_argument("a")
+    p.add_argument("b")
+    p.add_argument("-x", "--exclude", action="append", default=[], metavar="GLOB")
+    p.add_argument("--fast", action="store_true", help="same size and date (2 s tolerance) counts as equal; no content reading")
+    p.add_argument("-u", "--unified", type=int, nargs="?", const=20, metavar="LINES", help="show text changes, up to LINES per file (default 20)")
+    p.add_argument("-q", "--brief", action="store_true", help="only the counts")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--version", action="version", version="sa-dirdiff " + VERSION)
+    a = p.parse_args(argv)
+    for label, path in (("A", a.a), ("B", a.b)):
+        if not os.path.isdir(path):
+            print("sa-dirdiff: %s is not a folder: %s" % (label, safe(path)), file=sys.stderr)
+            return 2
+    try:
+        r = compare(a.a, a.b, a.exclude, a.fast)
+        shown = {rel: text_diff(a.a, a.b, rel, a.unified) for rel in r["different"]
+                 if a.unified and not os.path.islink(os.path.join(a.a, rel))} if a.unified else {}
+    except (DiffError, OSError) as e:
+        print("sa-dirdiff: %s" % safe(e), file=sys.stderr)
+        return 2
+    differences = sum(len(r[k]) for k in ("only_a", "only_b", "different", "type", "mode"))
+    if a.json:
+        print(json.dumps(dict(r, changes=shown), ensure_ascii=False))
+    else:
+        if not a.brief:
+            for label, key in (("only in A", "only_a"), ("only in B", "only_b"), ("different ", "different"), ("type      ", "type"), ("exec bit  ", "mode")):
+                for rel in r[key]:
+                    print("%s  %s" % (label, safe(rel)))
+                    for line in shown.get(rel, []) if key == "different" else []:
+                        print("    " + safe(line))
+        print("%d identical; %d only in A, %d only in B, %d different, %d type, %d exec-bit" % (
+            r["same"], len(r["only_a"]), len(r["only_b"]), len(r["different"]), len(r["type"]), len(r["mode"])))
+    return 1 if differences else 0
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)  # "| head" closes the pipe early: end quietly, no error text
+    sys.exit(main())

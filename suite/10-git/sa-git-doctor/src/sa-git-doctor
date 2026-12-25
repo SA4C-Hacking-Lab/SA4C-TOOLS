@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""sa-git-doctor: report common problems in a git repository. Changes nothing."""
+import argparse, fnmatch, json, os, re, subprocess, sys
+
+VERSION = "1.0.0"
+BIG = 50 << 20
+SENSITIVE = (".env", ".env.*", "*.jks", "*.keystore", "*.p12", "id_rsa", "id_ed25519")
+TEMPLATES = (".env.example", ".env.sample", ".env.template")
+
+
+class NotRepo(Exception):
+    pass
+
+
+def git(path, *args):
+    """Run a read-only git command. Return output, or None if it fails."""
+    env = dict(os.environ, GIT_OPTIONAL_LOCKS="0", LC_ALL="C")
+    command = ["git", "-C", path, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", *args]
+    r = subprocess.run(command, capture_output=True, env=env, timeout=120)
+    return r.stdout.decode("utf-8", "surrogateescape").strip("\n") if r.returncode == 0 else None
+
+
+def mask(url):
+    return re.sub(r"(://)[^/@]+@", r"\1***@", url)
+
+
+def shown(text):
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in text)
+
+
+def diagnose(path):
+    top = git(path, "rev-parse", "--show-toplevel")
+    if top is None:
+        raise NotRepo("not a git working tree (or git refuses it): %s" % path)
+    found = []
+
+    def add(code, message):
+        found.append({"code": code, "message": message})
+
+    for key in ("user.name", "user.email"):
+        if not git(top, "config", "--get", key):
+            add("identity", "%s is not set: git config --global %s \"...\"" % (key, key))
+    gitdir = git(top, "rev-parse", "--absolute-git-dir")
+    for name, what in (("MERGE_HEAD", "merge"), ("rebase-merge", "rebase"), ("rebase-apply", "rebase"),
+                       ("CHERRY_PICK_HEAD", "cherry-pick"), ("BISECT_LOG", "bisect")):
+        if os.path.exists(os.path.join(gitdir, name)):
+            add("unfinished", "a %s is still in progress" % what)
+    if os.path.exists(os.path.join(gitdir, "index.lock")):
+        add("lock", "index.lock exists; if no git command is running it is left over")
+    has_commit = git(top, "rev-parse", "--verify", "-q", "HEAD") is not None
+    branch = git(top, "symbolic-ref", "-q", "--short", "HEAD")
+    if branch is None:
+        add("detached", "HEAD is detached; new commits can be lost. Make a branch: git switch -c NAME")
+    if not has_commit:
+        add("no-commit", "repository has no commit yet")
+    remotes = (git(top, "remote") or "").split()
+    if not remotes:
+        add("no-remote", "no remote; this copy is the only one git knows about")
+    for remote in remotes:
+        url = git(top, "config", "--get", "remote.%s.url" % remote) or ""
+        if re.match(r"https?://[^/@]+@", url):
+            add("url-credential", "remote %s has credentials in its URL: %s" % (remote, mask(url)))
+    if branch and has_commit and remotes:
+        counts = git(top, "rev-list", "--left-right", "--count", "HEAD...@{upstream}")
+        if counts is None:
+            add("no-upstream", "branch %s does not track a remote branch" % branch)
+        else:
+            ahead, behind = map(int, counts.split())
+            if ahead:
+                add("unpushed", "%d commit(s) not pushed (as of the last fetch)" % ahead)
+            if behind:
+                add("behind", "%d commit(s) behind the remote (as of the last fetch)" % behind)
+    status = git(top, "status", "--porcelain", "-z", "--no-renames")
+    if status is None:
+        add("status-failed", "git status failed; the index may be damaged")
+    elif status:
+        entries = [e for e in status.split("\0") if e]
+        add("uncommitted", "%d changed or untracked path(s)" % len(entries))
+    for name in (git(top, "ls-files", "-z") or "").split("\0"):
+        if not name:
+            continue
+        base, full = os.path.basename(name), os.path.join(top, name)
+        if base not in TEMPLATES and any(fnmatch.fnmatchcase(base, p) for p in SENSITIVE):
+            add("sensitive-file", "tracked file may hold secrets: %s" % name)
+        if os.path.isfile(full) and not os.path.islink(full) and os.path.getsize(full) >= BIG:
+            add("big-file", "tracked file is over 50 MB: %s" % name)
+    stashes = git(top, "stash", "list")
+    if stashes:
+        add("stash", "%d stash(es) waiting" % len(stashes.splitlines()))
+    if not os.path.exists(os.path.join(top, ".gitignore")):
+        add("no-gitignore", "no .gitignore at the top of the repository")
+    return top, branch, found
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-git-doctor", description="Check a git repository for common problems.",
+                                epilog="Exit codes: 0 nothing found, 1 findings, 2 cannot check.")
+    p.add_argument("path", nargs="?", default=".")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--version", action="version", version="sa-git-doctor " + VERSION)
+    a = p.parse_args(argv)
+    try:
+        top, branch, found = diagnose(a.path)
+    except (NotRepo, OSError, subprocess.SubprocessError) as e:
+        print("sa-git-doctor: %s" % shown(str(e)), file=sys.stderr)
+        return 2
+    if a.json:
+        print(json.dumps({"top": top, "branch": branch, "findings": found}))
+    else:
+        print("%s (%s)" % (shown(top), shown(branch or "detached")))
+        for f in found:
+            print("  %-15s %s" % (f["code"], shown(f["message"])))
+        print("%d finding(s)" % len(found))
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

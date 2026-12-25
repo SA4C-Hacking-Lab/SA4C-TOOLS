@@ -1,0 +1,32 @@
+{
+  "package_id": 1530,
+  "name": "http-security-header-checker",
+  "stable_identifier": "org.sa4c.portfolio-b.http-security-header-checker",
+  "version": "0.1.0",
+  "category": "Defensive Cybersecurity Applications",
+  "description": "Evaluate supplied HTTP response headers for common browser security protections; accepts pasted/header-file data and makes no network requests.",
+  "license": "MIT",
+  "dependencies": [],
+  "architecture_compatibility": [
+    "any"
+  ],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "installation_metadata": {
+    "format_status": "PROVISIONAL"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m http_security_header_checker",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

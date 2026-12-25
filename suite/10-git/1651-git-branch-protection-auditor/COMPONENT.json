@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": 1651,
+  "name": "git-branch-protection-auditor",
+  "title": "Git branch protection configuration auditor",
+  "description": "Inspect exported GitHub branch protection JSON for missing review, status-check, and force-push safeguards.",
+  "category": "defensive-development-tooling",
+  "language": "Python",
+  "entrypoint": "python -m git_branch_protection_auditor",
+  "status": "provisional",
+  "integration": "Portfolio B; validate against Portfolio A registry/schema before integration",
+  "capabilities": [
+    "Required PR review configuration",
+    "Required status checks presence",
+    "Force-push and deletion allowances",
+    "Admin enforcement setting"
+  ],
+  "limitations": "JSON export only; it does not call GitHub APIs or alter repository settings."
+}

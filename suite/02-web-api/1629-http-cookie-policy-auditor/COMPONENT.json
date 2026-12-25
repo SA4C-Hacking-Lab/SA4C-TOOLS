@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1629,
+  "name": "http-cookie-policy-auditor",
+  "language": "python",
+  "entrypoint": "python http_cookie_policy_auditor.py",
+  "description": "Audit supplied Set-Cookie header values for common security attributes.",
+  "dependencies": []
+}

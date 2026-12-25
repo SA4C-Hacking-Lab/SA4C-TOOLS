@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""sa-tls: certificate expiry check for your own sites."""
+import argparse, signal, socket, ssl, sys, time
+
+VERSION = "1.0.0"
+
+
+def target(text):
+    """'host', 'host:port' or '[ipv6]:port'."""
+    host, port = text, "443"
+    if text.startswith("["):
+        host, _, rest = text[1:].partition("]")
+        if rest.startswith(":"):
+            port = rest[1:]
+        elif rest:
+            raise ValueError("bad address: %s" % text)
+    elif text.count(":") == 1:
+        host, port = text.split(":")
+    if not host or "/" in host or not port.isdigit() or not 0 < int(port) < 65536:
+        raise ValueError("bad host or port: %s" % text)
+    return host, int(port)
+
+
+def fetch(host, port, timeout, cafile):
+    context = ssl.create_default_context(cafile=cafile)
+    with socket.create_connection((host, port), timeout) as raw:
+        with context.wrap_socket(raw, server_hostname=host) as s:
+            return s.getpeercert(), s.version()
+
+
+def days_left(cert, now=None):
+    return int((ssl.cert_time_to_seconds(cert["notAfter"]) - (time.time() if now is None else now)) // 86400)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-tls", description="Verify a certificate and show days left.",
+                                epilog="Exit: 0 ok, 1 expiring soon, 2 failed.")
+    p.add_argument("--version", action="version", version="sa-tls " + VERSION)
+    p.add_argument("hosts", nargs="+")
+    p.add_argument("-w", "--warn", type=int, default=30, help="days")
+    p.add_argument("-t", "--timeout", type=float, default=10.0)
+    p.add_argument("--cafile", help="trust this CA (for your own test server)")
+    a = p.parse_args(argv)
+    code = 0
+    for text in a.hosts:
+        try:
+            host, port = target(text)
+            cert, version = fetch(host, port, a.timeout, a.cafile)
+            left = days_left(cert)
+            issuer = dict(x[0] for x in cert.get("issuer", ()))
+            print("%s: %s, %d days left (until %s), %s, issuer %s" % (text, "OK" if left >= a.warn else "EXPIRING", left,
+                  cert["notAfter"], version, issuer.get("organizationName") or issuer.get("commonName", "?")))
+            code = max(code, 0 if left >= a.warn else 1)
+        except (OSError, ValueError) as e:  # ssl errors are OSError
+            print("%s: FAILED: %s" % (text, e), file=sys.stderr)
+            code = 2
+    return code
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1594,
+  "name": "junit-report-summarizer",
+  "language": "python",
+  "entrypoint": "junit_report_summarizer.py",
+  "description": "Summarize test totals and failure cases from JUnit XML.",
+  "dependencies": []
+}

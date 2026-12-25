@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": 1551,
+  "name": "yaml-structure-checker",
+  "version": "0.1.0",
+  "category": "Configuration & DevOps",
+  "entrypoint": "yaml_structure_checker:main",
+  "runtime": "python>=3.11",
+  "dependencies": []
+}

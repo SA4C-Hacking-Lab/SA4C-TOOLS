@@ -1,0 +1,11 @@
+{
+  "package_id": 1641,
+  "name": "git-tag-auditor",
+  "version": "0.1.0",
+  "language": "python",
+  "runtime": "python>=3.10",
+  "dependencies": [],
+  "entrypoint": "python -m git_tag_auditor",
+  "integration_status": "PROVISIONAL",
+  "description": "Inspect Git tag names, targets, and annotation metadata."
+}

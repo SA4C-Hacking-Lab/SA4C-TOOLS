@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""sa-shlint: find risky mistakes in shell scripts. Scripts are never run."""
+import argparse, json, os, re, shutil, subprocess, sys
+
+VERSION = "1.0.0"
+SHEBANG = re.compile(r"^#!\s*\S*?(?:/env\s+)?(?:\S*/)?(bash|sh|dash)\b")
+HEREDOC = re.compile(r"<<-?\s*\\?(['\"]?)([A-Za-z_]\w*)\1")
+RM = re.compile(r"\brm\s+(?:-\S+\s+)*-(?:\w*[rR]\w*|-recursive)\b([^;&|]*)")
+PIPE_SHELL = re.compile(r"\b(?:curl|wget)\b[^;&]*\|\s*(?:\S*/)?(?:bash|sh)\b")
+
+
+def views(lines):
+    """Yield (number, code, unquoted): comments, single quotes and here-documents removed."""
+    stack, waiting = [["code", 0]], []  # contexts: code, "..." , '...' and $( ... )
+    for number, line in enumerate(lines, 1):
+        if waiting:
+            if line.strip() == waiting[0]:
+                waiting.pop(0)
+            continue
+        code, bare, i = [], [], 0
+        while i < len(line):
+            c, top = line[i], stack[-1]
+            if top[0] == "'":
+                if c == "'":
+                    stack.pop()
+                i += 1
+                continue
+            if c == "\\":
+                i += 2
+                continue
+            quoted = top[0] == '"'
+            if line.startswith("$(", i):
+                stack.append(["sub", 0])
+                code.append("$(")
+                bare.append(" ")
+                i += 2
+                continue
+            if c == '"':
+                if quoted:
+                    stack.pop()
+                else:
+                    stack.append(['"', 0])
+                code.append(c)
+            elif not quoted and c == "'":
+                stack.append(["'", 0])
+            elif not quoted and c == "#" and (i == 0 or line[i - 1] in " \t;("):
+                break
+            else:
+                code.append(c)
+                if not quoted:
+                    bare.append(c)
+                    if c == "(":
+                        top[1] += 1
+                    elif c == ")":
+                        if top[1]:
+                            top[1] -= 1
+                        elif top[0] == "sub":
+                            stack.pop()
+            i += 1
+        code = "".join(code)
+        if stack[-1][0] in ("code", "sub") and "<<<" not in code:
+            waiting = [m.group(2) for m in HEREDOC.finditer(line)]
+        yield number, code, "".join(bare)
+
+
+def rules(text):
+    lines = text.split("\n")
+    errexit = any(re.match(r"\s*set\s+(-\w*e|-o\s+errexit)", l) for l in lines)
+    for number, code, bare in views(lines):
+        if "shlint: ignore" in lines[number - 1]:
+            continue
+        m = RM.search(code)
+        if m:
+            risky = re.search(r"\$\{?[A-Za-z_]\w*\}?\"?/", m.group(1)) or re.search(
+                r"\$\{?[A-Za-z_]", RM.search(bare).group(1) if RM.search(bare) else "")
+            if risky and ":?" not in m.group(1):
+                yield number, "rm-variable", 'empty variable can delete the wrong thing; use "${VAR:?}"'
+        if PIPE_SHELL.search(bare):
+            yield number, "pipe-to-shell", "runs a download without checking it"
+        if re.search(r"\bchmod\s+(?:-\w+\s+)*0?777\b", code):
+            yield number, "chmod-777", "anyone can change these files"
+        if re.search(r"(?:^|[;&|]\s*)\s*eval\s", bare):
+            yield number, "eval", "eval runs text as commands"
+        if re.search(r"\$(?:[@*]|\{[@*]\})", bare):
+            yield number, "unquoted-args", 'use "$@" so arguments are not split'
+        if not errexit and re.match(r"\s*cd\s", bare) and not re.search(r"\|\||&&", bare):
+            yield number, "cd-unchecked", "if cd fails the script continues here; add || exit"
+
+
+def interpreter(first_line):
+    m = SHEBANG.match(first_line)
+    return m.group(1) if m else None
+
+
+def check(path):
+    with open(path, "rb") as f:
+        data = f.read()
+    text = data.decode("utf-8", "replace")
+    found = []
+    shell = interpreter(text.split("\n", 1)[0])
+    if b"\r\n" in data:
+        found.append((1, "crlf", "Windows line endings break scripts"))
+        text = text.replace("\r\n", "\n")
+    if not text.startswith("#!") and os.stat(path).st_mode & 0o111:
+        found.append((1, "no-shebang", "add a first line such as #!/usr/bin/env bash"))
+    runner = shutil.which("sh" if shell in ("sh", "dash") else "bash")
+    if runner:
+        env = {k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "ENV")}
+        r = subprocess.run([runner, "-n"], input=text.encode(), capture_output=True, env=env, timeout=30)
+        if r.returncode:
+            message = r.stderr.decode("utf-8", "replace").strip().split("\n")[0]
+            m = re.search(r"line (\d+): (.*)", message) or re.search(r": (\d+): (.*)", message)
+            found.append((int(m.group(1)), "syntax", m.group(2)) if m else (0, "syntax", message))
+    return sorted(found + list(rules(text))), runner is not None
+
+
+def is_shell(path):
+    if path.endswith((".sh", ".bash")):
+        return True
+    if "." in os.path.basename(path) or not os.path.isfile(path):
+        return False
+    try:
+        with open(path, "rb") as f:
+            return interpreter(f.readline(200).decode("utf-8", "replace")) is not None
+    except OSError:
+        return False
+
+
+def files(paths):
+    for path in paths:
+        if not os.path.isdir(path):
+            yield path
+            continue
+        for base, dirs, names in os.walk(path):
+            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d != "node_modules")
+            for name in sorted(names):
+                full = os.path.join(base, name)
+                if not os.path.islink(full) and is_shell(full):
+                    yield full
+
+
+def shown(text):
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in text)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(
+        prog="sa-shlint", description="Check sh/bash scripts without running them.",
+        epilog="Add '# shlint: ignore' to a line to silence it. Exit codes: 0 clean, 1 issues, 2 error.")
+    p.add_argument("paths", nargs="*", default=["."])
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--version", action="version", version="sa-shlint " + VERSION)
+    a = p.parse_args(argv)
+    issues, count, failed, checked_syntax = [], 0, False, True
+    for path in files(a.paths):
+        try:
+            found, syntax = check(path)
+        except (OSError, subprocess.SubprocessError) as e:
+            print("sa-shlint: %s: %s" % (shown(path), e), file=sys.stderr)
+            failed = True
+            continue
+        count += 1
+        checked_syntax = checked_syntax and syntax
+        issues += [{"file": path, "line": n, "code": c, "message": m} for n, c, m in found]
+    if not checked_syntax:
+        print("sa-shlint: shell not found; syntax was not checked", file=sys.stderr)
+        failed = True
+    if a.json:
+        print(json.dumps(issues))
+    else:
+        for i in issues:
+            print("%s:%d: %s: %s" % (shown(i["file"]), i["line"], i["code"], shown(i["message"])))
+        print("%d file(s), %d issue(s)" % (count, len(issues)))
+    return 2 if failed else (1 if issues else 0)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

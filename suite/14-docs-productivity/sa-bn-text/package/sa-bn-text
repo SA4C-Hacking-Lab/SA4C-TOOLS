@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""sa-bn-text: normalize and clean Bangla (and other) Unicode text."""
+import argparse, signal, sys, unicodedata
+
+VERSION = "1.0.0"
+INVISIBLE = "\u200b\ufeff\u2060\u00ad"  # ZWJ and ZWNJ are kept: Bangla spelling uses them
+
+
+def clean(text):
+    for c in INVISIBLE:
+        text = text.replace(c, "")
+    text = text.replace("\u00a0", " ")
+    return unicodedata.normalize("NFC", text)
+
+
+def report(text):
+    counts = {"invisible": sum(text.count(c) for c in INVISIBLE), "no-break space": text.count("\u00a0"),
+              "changed by NFC": 0 if unicodedata.is_normalized("NFC", text) else 1}
+    return counts
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-bn-text", description="NFC. Note: NFC stores ড় ঢ় য় as letter + nukta.")
+    p.add_argument("--version", action="version", version="sa-bn-text " + VERSION)
+    p.add_argument("file", nargs="?", default="-")
+    p.add_argument("--check", action="store_true", help="report only; exit 1 if cleaning would change text")
+    p.add_argument("-o", "--output", help="new file (default: standard output)")
+    a = p.parse_args(argv)
+    try:
+        if a.file == "-":
+            data = sys.stdin.buffer.read()
+        else:
+            with open(a.file, "rb") as f:
+                data = f.read()
+        text = data.decode("utf-8")
+        new = clean(text)
+        if a.check:
+            for k, v in report(text).items():
+                print("%s: %s" % (k, v))
+            return 1 if new != text else 0
+        if a.output:
+            with open(a.output, "xb") as f:
+                f.write(new.encode("utf-8"))
+        else:
+            sys.stdout.buffer.write(new.encode("utf-8"))
+        return 0
+    except (OSError, UnicodeDecodeError) as e:
+        print("sa-bn-text: %s" % e, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

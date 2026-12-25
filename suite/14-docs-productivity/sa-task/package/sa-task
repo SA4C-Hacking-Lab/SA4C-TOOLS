@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""sa-task: run the tasks listed in a project's sa-tasks.toml."""
+import argparse, os, re, shlex, shutil, signal, stat, subprocess, sys
+
+try:
+    import tomllib
+except ImportError:  # Python older than 3.11
+    tomllib = None
+
+VERSION = "1.0.0"
+DEFAULT_FILE = "sa-tasks.toml"
+TASK_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:-]{0,63}\Z")
+ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+KEYS = {"desc", "run", "deps", "env", "cwd", "timeout"}
+
+
+class TaskError(Exception):
+    pass
+
+
+def load(path):
+    if tomllib is None:
+        raise TaskError("this tool needs Python 3.11 or newer (for TOML)")
+    try:
+        with open(path, "rb") as f:
+            raw = f.read(1 << 20)
+        data = tomllib.loads(raw.decode("utf-8"))
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
+        raise TaskError("%s is not valid TOML: %s" % (path, e))
+    tasks = data.get("tasks")
+    if not isinstance(tasks, dict) or not tasks:
+        raise TaskError('%s needs at least one [tasks.NAME] table' % path)
+    if set(data) - {"tasks"}:
+        raise TaskError("unknown top-level key(s): %s" % ", ".join(sorted(set(data) - {"tasks"})))
+    clean = {}
+    for name, task in tasks.items():
+        if not TASK_NAME.match(name):
+            raise TaskError("invalid task name %r (letters, digits, _ . : - only)" % name)
+        if not isinstance(task, dict):
+            raise TaskError("task %s must be a table" % name)
+        unknown = set(task) - KEYS
+        if unknown:
+            raise TaskError("task %s: unknown key(s) %s (allowed: %s)" % (name, ", ".join(sorted(unknown)), ", ".join(sorted(KEYS))))
+        run = task.get("run", [])
+        run = [run] if isinstance(run, str) else run
+        if not isinstance(run, list) or not all(isinstance(c, str) and c.strip() for c in run):
+            raise TaskError("task %s: run must be a command or a list of commands" % name)
+        deps = task.get("deps", [])
+        if not isinstance(deps, list) or not all(isinstance(d, str) for d in deps):
+            raise TaskError("task %s: deps must be a list of task names" % name)
+        env = task.get("env", {})
+        if not isinstance(env, dict) or not all(ENV_NAME.match(k) and isinstance(v, str) for k, v in env.items()):
+            raise TaskError("task %s: env must map valid names to text" % name)
+        cwd = task.get("cwd", ".")
+        if not isinstance(cwd, str) or os.path.isabs(cwd) or ".." in cwd.replace("\\", "/").split("/"):
+            raise TaskError("task %s: cwd must be a folder inside the project (no '..', not absolute)" % name)
+        timeout = task.get("timeout")
+        if timeout is not None and (isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout <= 86400):
+            raise TaskError("task %s: timeout must be 1-86400 seconds" % name)
+        if not run and not deps:
+            raise TaskError("task %s has nothing to do (no run, no deps)" % name)
+        desc = task.get("desc", "")
+        if not isinstance(desc, str):
+            raise TaskError("task %s: desc must be text" % name)
+        clean[name] = {"desc": desc, "run": run, "deps": deps, "env": env, "cwd": cwd, "timeout": timeout}
+    for name, task in clean.items():
+        for dep in task["deps"]:
+            if dep not in clean:
+                raise TaskError("task %s depends on unknown task %s" % (name, dep))
+    return clean
+
+
+def plan(tasks, target):
+    """Dependencies first, each task once. Detects loops."""
+    order, state = [], {}
+
+    def visit(name, trail):
+        if state.get(name) == "done":
+            return
+        if state.get(name) == "busy":
+            raise TaskError("tasks depend on each other in a loop: %s" % " -> ".join(trail + [name]))
+        state[name] = "busy"
+        for dep in tasks[name]["deps"]:
+            visit(dep, trail + [name])
+        state[name] = "done"
+        order.append(name)
+
+    visit(target, [])
+    return order
+
+
+def execute(command, cwd, env, timeout):
+    shell = shutil.which("sh") or "/bin/sh"
+    proc = subprocess.Popen([shell, "-c", command], cwd=cwd, env=env, start_new_session=True)
+    try:
+        return proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        stop(proc)
+        return 124
+    except KeyboardInterrupt:
+        stop(proc)
+        return 130
+
+
+def stop(proc):
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            break
+        try:
+            proc.wait(timeout=3)
+            break
+        except subprocess.TimeoutExpired:
+            continue
+
+
+def commands_for(task, name, target, extra):
+    commands = list(task["run"])
+    if extra and name == target and commands:
+        commands[-1] += " " + " ".join(shlex.quote(a) for a in extra)
+    return commands
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(
+        prog="sa-task", description="Run named tasks from %s in the current folder." % DEFAULT_FILE,
+        epilog="Tasks run shell commands exactly as written, like a Makefile: only use files you trust. "
+               "Exit codes: 0 ok, 2 file or usage error, otherwise the failing command's code (124 = timed out).")
+    p.add_argument("--file", default=DEFAULT_FILE)
+    p.add_argument("--version", action="version", version="sa-task " + VERSION)
+    sub = p.add_subparsers(dest="command", required=True)
+    sub.add_parser("list")
+    sub.add_parser("show").add_argument("name")
+    r = sub.add_parser("run")
+    r.add_argument("name")
+    r.add_argument("--dry-run", action="store_true", help="show what would run")
+    r.add_argument("args", nargs="*", help="after --, extra arguments for the task's last command")
+    a = p.parse_args(argv)
+    try:
+        tasks = load(a.file)
+        if a.command == "list":
+            for name, t in tasks.items():
+                print("%-16s %s" % (name, t["desc"]))
+            return 0
+        if a.name not in tasks:
+            raise TaskError("no such task: %s (see: sa-task list)" % a.name)
+        if a.command == "show":
+            t = tasks[a.name]
+            print("%s: %s\n  deps: %s\n  cwd: %s\n  timeout: %s" % (
+                a.name, t["desc"], ", ".join(t["deps"]) or "-", t["cwd"], t["timeout"] or "-"))
+            for key in sorted(t["env"]):
+                print("  env: %s" % key)
+            for c in t["run"]:
+                print("  run: " + c)
+            return 0
+        order = plan(tasks, a.name)
+        project = os.path.dirname(os.path.abspath(a.file))
+        if os.stat(a.file).st_mode & stat.S_IWOTH:
+            print("sa-task: warning: anyone can edit %s" % a.file, file=sys.stderr)
+        for name in order:
+            t = tasks[name]
+            cwd = os.path.join(project, t["cwd"])
+            if not os.path.isdir(cwd) or os.path.realpath(cwd) != os.path.realpath(project) and \
+                    not os.path.realpath(cwd).startswith(os.path.realpath(project) + os.sep):
+                raise TaskError("task %s: cwd is not a folder inside the project" % name)
+            env = dict(os.environ, **t["env"])
+            for command in commands_for(t, name, a.name, a.args):
+                print("==> %s: %s" % (name, command), file=sys.stderr)
+                if a.dry_run:
+                    continue
+                code = execute(command, cwd, env, t["timeout"])
+                if code != 0:
+                    print("sa-task: task %s failed (exit %d)" % (name, code), file=sys.stderr)
+                    return code if code > 0 else 1
+        return 0
+    except (TaskError, OSError) as e:
+        print("sa-task: %s" % e, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

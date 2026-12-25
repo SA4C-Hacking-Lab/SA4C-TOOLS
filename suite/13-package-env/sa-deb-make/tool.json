@@ -1,0 +1,1 @@
+{"id":"T065","name":"sa-deb-make","version":"1.0.0","package":"sa-deb-make","arch":"all","depends":["python (>= 3.11)","dpkg"],"license":"Apache-2.0","third_party":[],"status":"complete-host-tested","device_tested":false}

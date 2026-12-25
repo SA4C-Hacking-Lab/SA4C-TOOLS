@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1622,
+  "name": "markdown-frontmatter-validator",
+  "language": "python",
+  "entrypoint": "python markdown_frontmatter_validator.py",
+  "description": "Validate YAML-like Markdown front matter boundaries and common structural mistakes without executing YAML.",
+  "dependencies": []
+}

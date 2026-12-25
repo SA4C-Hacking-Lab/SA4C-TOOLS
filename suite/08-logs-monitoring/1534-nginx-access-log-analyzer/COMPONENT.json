@@ -1,0 +1,32 @@
+{
+  "package_id": 1534,
+  "name": "nginx-access-log-analyzer",
+  "stable_identifier": "org.sa4c.portfolio-b.nginx-access-log-analyzer",
+  "version": "0.1.0",
+  "category": "Web & API Engineering Applications",
+  "description": "Summarize common/combined-style Nginx access logs by status code, method and request path using a bounded parser.",
+  "license": "MIT",
+  "dependencies": [],
+  "architecture_compatibility": [
+    "any"
+  ],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "installation_metadata": {
+    "format_status": "PROVISIONAL"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m nginx_access_log_analyzer",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

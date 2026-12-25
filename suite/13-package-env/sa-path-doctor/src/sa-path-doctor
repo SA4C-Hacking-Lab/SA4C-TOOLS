@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""sa-path-doctor: problems in PATH and shadowed commands."""
+import argparse, os, signal, stat, sys
+
+VERSION = "1.0.0"
+
+
+def entries():
+    return os.environ.get("PATH", "").split(os.pathsep)
+
+
+def matches(name):
+    out = []
+    for d in entries():
+        path = os.path.join(d or ".", name)
+        if os.path.isfile(path) and os.access(path, os.X_OK) and path not in out:
+            out.append(path)
+    return out
+
+
+def check():
+    found, seen = [], set()
+    for d in entries():
+        if not os.path.isabs(d):
+            found.append("relative or empty entry: %r (runs programs from the current folder)" % d)
+            continue
+        real = os.path.realpath(d)
+        if real in seen:
+            found.append("duplicate entry: %s" % d)
+        seen.add(real)
+        try:
+            st = os.stat(d)
+        except OSError:
+            found.append("missing folder: %s" % d)
+            continue
+        if not stat.S_ISDIR(st.st_mode):
+            found.append("not a folder: %s" % d)
+        elif st.st_mode & stat.S_IWOTH:
+            found.append("anyone can write to: %s" % d)
+    return found
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-path-doctor", description="Check PATH, or show every match for a command.")
+    p.add_argument("--version", action="version", version="sa-path-doctor " + VERSION)
+    p.add_argument("command", nargs="?")
+    a = p.parse_args(argv)
+    if a.command:
+        if os.sep in a.command:
+            p.error("give a command name, not a path")
+        found = matches(a.command)
+        for i, path in enumerate(found):
+            print("%s %s" % ("runs    " if i == 0 else "shadowed", path))
+        return 0 if found else 1
+    found = check()
+    for text in found:
+        print(text)
+    print("%d problem(s)" % len(found))
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

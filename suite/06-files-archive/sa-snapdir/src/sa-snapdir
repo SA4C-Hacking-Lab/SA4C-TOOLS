@@ -1,0 +1,386 @@
+#!/usr/bin/env python3
+"""sa-snapdir: incremental folder backups. Each file's content is stored once, however many snapshots use it."""
+import argparse, fnmatch, hashlib, json, os, re, shutil, stat, sys, tempfile, time
+
+VERSION = "1.0.0"
+MARKER = "sa-snapdir.json"
+CHUNK = 1 << 20
+SNAP = re.compile(r"(\d{8}-\d{6})(?:-(\d+))?\Z")
+HEX = re.compile(r"[0-9a-f]{64}\Z")
+
+
+class SnapError(Exception):
+    pass
+
+
+def human(n):
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024:
+            return "%d %s" % (n, unit) if unit == "B" else "%.1f %s" % (n, unit)
+        n /= 1024
+    return "%.1f TB" % n
+
+
+def safe(text):
+    return "".join(c if c.isprintable() else "?" for c in str(text))
+
+
+def snap_key(name):
+    m = SNAP.match(name)
+    return (m.group(1), int(m.group(2) or 0))
+
+
+def safe_rel(rel):
+    if (not isinstance(rel, str) or not rel or rel.startswith("/") or "\0" in rel or "\\" in rel
+            or any(part in ("", ".", "..") for part in rel.split("/")) or any(ord(c) < 32 for c in rel)):
+        raise SnapError("unsafe path inside backup: %r" % safe(rel))
+    return rel
+
+
+def object_path(dest, digest):
+    return os.path.join(dest, "objects", digest[:2], digest)
+
+
+class Repo:
+    def __init__(self, dest):
+        self.dest = os.path.abspath(dest)
+
+    def open_existing(self):
+        if not os.path.isfile(os.path.join(self.dest, MARKER)):
+            raise SnapError("not a sa-snapdir backup folder: %s" % self.dest)
+
+    def init(self):
+        if os.path.lexists(self.dest):
+            if os.path.islink(self.dest) or not os.path.isdir(self.dest):
+                raise SnapError("backup destination must be a folder: %s" % self.dest)
+            if not os.path.isfile(os.path.join(self.dest, MARKER)) and os.listdir(self.dest):
+                raise SnapError("%s is not empty and is not a backup folder; refusing to use it" % self.dest)
+        os.makedirs(self.dest, exist_ok=True)
+        marker = os.path.join(self.dest, MARKER)
+        if not os.path.exists(marker):
+            with open(marker, "w") as f:
+                json.dump({"format": "sa-snapdir", "version": 1}, f)
+
+    def lock(self):
+        path = os.path.join(self.dest, "lock")
+        try:
+            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
+        except FileExistsError:
+            raise SnapError("another backup is running, or one stopped unexpectedly; if you are sure, delete %s" % path)
+        return path
+
+    def names(self):
+        folder = os.path.join(self.dest, "snapshots")
+        if not os.path.isdir(folder):
+            return []
+        found = [n[:-5] for n in os.listdir(folder) if n.endswith(".json") and SNAP.match(n[:-5])]
+        return sorted(found, key=snap_key)
+
+    def read(self, name):
+        try:
+            with open(os.path.join(self.dest, "snapshots", name + ".json"), encoding="utf-8") as f:
+                data = json.load(f)
+            files = data["files"]
+            for rel, info in files.items():
+                safe_rel(rel)
+                if not HEX.match(info["sha256"]) or not isinstance(info["size"], int) or info["size"] < 0:
+                    raise ValueError("bad entry")
+                if info.get("mode") not in (0o644, 0o755):
+                    raise ValueError("bad mode")
+            if not isinstance(data.get("created"), str):
+                raise ValueError("no date")
+            return data
+        except SnapError:
+            raise
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            raise SnapError("snapshot %s is damaged (%s)" % (name, e))
+
+    def resolve(self, name):
+        names = self.names()
+        if not names:
+            raise SnapError("no snapshots yet")
+        if name == "latest":
+            return names[-1]
+        if name not in names:
+            raise SnapError("no such snapshot: %s (see: sa-snapdir list DEST)" % safe(name))
+        return name
+
+
+def hash_and_store(src, dest, tmpdir):
+    """Copy src into the object store; return (sha256, size, new_bytes)."""
+    h, size = hashlib.sha256(), 0
+    fd, tmp = tempfile.mkstemp(dir=tmpdir)
+    try:
+        with os.fdopen(fd, "wb") as out, open(src, "rb") as f:
+            for block in iter(lambda: f.read(CHUNK), b""):
+                h.update(block)
+                size += len(block)
+                out.write(block)
+        digest = h.hexdigest()
+        target = object_path(dest, digest)
+        if os.path.isfile(target) and os.path.getsize(target) == size:
+            return digest, size, 0
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        os.replace(tmp, target)
+        tmp = None
+        return digest, size, size
+    finally:
+        if tmp and os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def backup(src, dest, excludes, verify, force):
+    if not os.path.isdir(src) or os.path.islink(src):
+        raise SnapError("source must be a folder: %s" % safe(src))
+    repo = Repo(dest)
+    src_real, dest_check = os.path.realpath(src), os.path.realpath(repo.dest)
+    if src_real == dest_check or src_real.startswith(dest_check + os.sep):
+        raise SnapError("the folder to back up is inside the backup folder")
+    repo.init()
+    lock = repo.lock()
+    tmpdir = os.path.join(repo.dest, "tmp")
+    try:
+        os.makedirs(tmpdir, exist_ok=True)
+        names = repo.names()
+        previous, damaged = {}, False
+        if names:
+            try:
+                previous = repo.read(names[-1])["files"]
+            except SnapError as e:
+                damaged = True
+                print("sa-snapdir: warning: %s; checking every file again" % e, file=sys.stderr)
+        files, skipped = {}, []
+        stats = {"files": 0, "reused": 0, "new_objects": 0, "new_bytes": 0}
+        dest_real = os.path.realpath(repo.dest)
+        for base, dirs, filenames in os.walk(src):
+            for d in dirs:
+                if os.path.islink(os.path.join(base, d)):
+                    skipped.append("%s (link)" % os.path.relpath(os.path.join(base, d), src).replace(os.sep, "/"))
+            dirs[:] = sorted(d for d in dirs if not os.path.islink(os.path.join(base, d))
+                             and os.path.realpath(os.path.join(base, d)) != dest_real
+                             and not any(fnmatch.fnmatchcase(d, g) for g in excludes))
+            for name in sorted(filenames):
+                full = os.path.join(base, name)
+                rel = os.path.relpath(full, src).replace(os.sep, "/")
+                if any(fnmatch.fnmatchcase(name, g) or fnmatch.fnmatchcase(rel, g) for g in excludes):
+                    continue
+                try:
+                    safe_rel(rel)
+                    st = os.lstat(full)
+                    if not stat.S_ISREG(st.st_mode):
+                        skipped.append("%s (%s)" % (rel, "link" if stat.S_ISLNK(st.st_mode) else "special file"))
+                        continue
+                    mode = 0o755 if st.st_mode & 0o111 else 0o644
+                    old = previous.get(rel)
+                    if (old and not verify and old["size"] == st.st_size and old.get("mtime_ns") == st.st_mtime_ns
+                            and os.path.isfile(object_path(repo.dest, old["sha256"]))
+                            and os.path.getsize(object_path(repo.dest, old["sha256"])) == old["size"]):
+                        digest, size, new = old["sha256"], old["size"], -1
+                    else:
+                        digest, size, new = hash_and_store(full, repo.dest, tmpdir)
+                except (OSError, SnapError) as e:
+                    skipped.append("%s (%s)" % (rel, getattr(e, "strerror", None) or e))
+                    continue
+                files[rel] = {"sha256": digest, "size": size, "mode": mode, "mtime_ns": st.st_mtime_ns}
+                stats["files"] += 1
+                if new == -1:
+                    stats["reused"] += 1
+                elif new:
+                    stats["new_objects"] += 1
+                    stats["new_bytes"] += new
+        if names and not force and not damaged and {k: (v["sha256"], v["mode"]) for k, v in files.items()} == \
+                {k: (v["sha256"], v["mode"]) for k, v in previous.items()}:
+            return None, stats, skipped, names[-1]
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+        name, counter = stamp, 0
+        folder = os.path.join(repo.dest, "snapshots")
+        os.makedirs(folder, exist_ok=True)
+        while os.path.exists(os.path.join(folder, name + ".json")):
+            counter += 1
+            name = "%s-%d" % (stamp, counter)
+        manifest = {"format": "sa-snapdir", "version": 1, "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    "source": os.path.abspath(src), "files": files, "skipped": skipped}
+        fd, tmp = tempfile.mkstemp(dir=tmpdir)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(manifest, f, ensure_ascii=False)
+        os.replace(tmp, os.path.join(folder, name + ".json"))
+        return name, stats, skipped, None
+    finally:
+        os.remove(lock)
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def restore(repo, name, target, subpath):
+    repo.open_existing()
+    name = repo.resolve(name)
+    files = repo.read(name)["files"]
+    if subpath:
+        subpath = safe_rel(subpath.strip("/"))
+        files = {k: v for k, v in files.items() if k == subpath or k.startswith(subpath + "/")}
+        if not files:
+            raise SnapError("nothing in snapshot %s matches %s" % (name, safe(subpath)))
+    target = os.path.abspath(target)
+    if os.path.lexists(target):
+        if os.path.islink(target) or not os.path.isdir(target) or os.listdir(target):
+            raise SnapError("restore target must be new or an empty folder: %s" % target)
+    parent = os.path.dirname(target)
+    os.makedirs(parent, exist_ok=True)
+    stage = tempfile.mkdtemp(prefix=".sa-snapdir-restore-", dir=parent)
+    try:
+        for rel in sorted(files):
+            info = files[rel]
+            out = os.path.join(stage, *rel.split("/"))
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            h, size = hashlib.sha256(), 0
+            try:
+                with open(object_path(repo.dest, info["sha256"]), "rb") as src, open(out, "xb") as dst:
+                    for block in iter(lambda: src.read(CHUNK), b""):
+                        h.update(block)
+                        size += len(block)
+                        dst.write(block)
+            except FileNotFoundError:
+                raise SnapError("backup is missing the stored data for %s" % safe(rel))
+            except (FileExistsError, NotADirectoryError, IsADirectoryError):
+                raise SnapError("snapshot has conflicting paths near %s" % safe(rel))
+            if h.hexdigest() != info["sha256"] or size != info["size"]:
+                raise SnapError("backup is damaged: stored data for %s does not match" % safe(rel))
+            os.chmod(out, info["mode"])
+            if isinstance(info.get("mtime_ns"), int):
+                os.utime(out, ns=(info["mtime_ns"], info["mtime_ns"]))
+        os.chmod(stage, 0o755)
+        os.rename(stage, target)
+    finally:
+        if os.path.isdir(stage):
+            shutil.rmtree(stage)
+    return name, len(files)
+
+
+def verify(repo, only):
+    repo.open_existing()
+    names = [repo.resolve(only)] if only else repo.names()
+    problems, referenced = [], set()
+    for name in names:
+        try:
+            files = repo.read(name)["files"]
+        except SnapError as e:
+            problems.append(str(e))
+            continue
+        for rel, info in files.items():
+            referenced.add(info["sha256"])
+            path = object_path(repo.dest, info["sha256"])
+            if not os.path.isfile(path):
+                problems.append("%s: stored data missing for %s" % (name, safe(rel)))
+            elif os.path.getsize(path) != info["size"]:
+                problems.append("%s: stored data for %s has the wrong size" % (name, safe(rel)))
+    return names, problems, len(referenced)
+
+
+def prune(repo, keep, really):
+    repo.open_existing()
+    lock = repo.lock() if really else None
+    try:
+        if not really and os.path.exists(os.path.join(repo.dest, "lock")):
+            print("sa-snapdir: note: a backup may be running; data it is adding can look unused", file=sys.stderr)
+        names = repo.names()
+        if len(names) <= keep:
+            return [], 0, 0
+        drop, kept = names[:-keep], names[-keep:]
+        live = set()
+        for name in kept:  # a damaged kept snapshot stops everything: we could delete data it still needs
+            live.update(info["sha256"] for info in repo.read(name)["files"].values())
+        for name in drop:
+            repo.read(name)
+        doomed, freed = [], 0
+        for base, _, filenames in os.walk(os.path.join(repo.dest, "objects")):
+            for f in filenames:
+                if HEX.match(f) and f not in live:
+                    doomed.append(os.path.join(base, f))
+                    freed += os.path.getsize(os.path.join(base, f))
+        if really:
+            for name in drop:
+                os.remove(os.path.join(repo.dest, "snapshots", name + ".json"))
+            for path in doomed:
+                os.remove(path)
+        return drop, len(doomed), freed
+    finally:
+        if lock:
+            os.remove(lock)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(
+        prog="sa-snapdir", description="Incremental backups of a folder into a backup folder.",
+        epilog="Exit codes: 0 ok, 1 verify found problems, 2 error.")
+    p.add_argument("--version", action="version", version="sa-snapdir " + VERSION)
+    sub = p.add_subparsers(dest="command", required=True)
+    b = sub.add_parser("backup", help="save SRC into DEST (created if new)")
+    b.add_argument("src")
+    b.add_argument("dest")
+    b.add_argument("-x", "--exclude", action="append", default=[], metavar="GLOB")
+    b.add_argument("--verify", action="store_true", help="re-read every file instead of trusting size and date")
+    b.add_argument("--force", action="store_true", help="save a snapshot even if nothing changed")
+    sub.add_parser("list", help="show snapshots").add_argument("dest")
+    s = sub.add_parser("show", help="files in a snapshot")
+    s.add_argument("dest")
+    s.add_argument("snapshot", nargs="?", default="latest")
+    r = sub.add_parser("restore", help="copy a snapshot into a NEW folder")
+    r.add_argument("dest")
+    r.add_argument("snapshot", help="name or 'latest'")
+    r.add_argument("target")
+    r.add_argument("--path", help="restore only this file or folder")
+    v = sub.add_parser("verify", help="check that all stored data is present")
+    v.add_argument("dest")
+    v.add_argument("snapshot", nargs="?")
+    d = sub.add_parser("prune", help="delete old snapshots and data nobody needs (shows only, unless --yes)")
+    d.add_argument("dest")
+    d.add_argument("--keep", type=int, required=True)
+    d.add_argument("--yes", action="store_true")
+    a = p.parse_args(argv)
+    try:
+        if a.command == "backup":
+            name, stats, skipped, same_as = backup(a.src, a.dest, a.exclude, a.verify, a.force)
+            if name is None:
+                print("no changes since %s; nothing saved (%d files checked)" % (same_as, stats["files"]))
+            else:
+                print("saved %s: %d files, %d unchanged, %d new (%s added)" % (
+                    name, stats["files"], stats["reused"], stats["new_objects"], human(stats["new_bytes"])))
+            for item in skipped:
+                print("skipped: " + safe(item), file=sys.stderr)
+            return 0
+        repo = Repo(getattr(a, "dest"))
+        if a.command == "list":
+            repo.open_existing()
+            for n in repo.names():
+                data = repo.read(n)
+                print("%s  %s  %d files  %s" % (n, data["created"], len(data["files"]), human(sum(i["size"] for i in data["files"].values()))))
+        elif a.command == "show":
+            repo.open_existing()
+            name = repo.resolve(a.snapshot)
+            for rel, info in sorted(repo.read(name)["files"].items()):
+                print("%10d  %s" % (info["size"], safe(rel)))
+        elif a.command == "restore":
+            name, count = restore(repo, a.snapshot, a.target, a.path)
+            print("restored %d file(s) from %s into %s" % (count, name, a.target))
+        elif a.command == "verify":
+            names, problems, objects = verify(repo, a.snapshot)
+            for problem in problems:
+                print(safe(problem))
+            print("%d snapshot(s), %d stored item(s) checked for presence and size; %d problem(s)" % (len(names), objects, len(problems)))
+            print("Note: this does not re-read the data; restoring checks every byte.")
+            return 1 if problems else 0
+        else:
+            if a.keep < 1:
+                p.error("--keep must be at least 1")
+            drop, count, freed = prune(repo, a.keep, a.yes)
+            verb = "removed" if a.yes else "would remove"
+            print("%s %d snapshot(s) and %d stored item(s), freeing %s" % (verb, len(drop), count, human(freed)))
+            if drop and not a.yes:
+                print("nothing deleted; add --yes to do it")
+    except (SnapError, OSError) as e:
+        print("sa-snapdir: %s" % safe(e), file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,33 @@
+{
+  "package_id": 1504,
+  "name": "csv-data-profiler",
+  "stable_identifier": "org.sa4c.portfolio-b.csv-data-profiler",
+  "version": "0.1.0",
+  "category": "Database & Data Engineering Applications",
+  "description": "Profile CSV columns for missingness, distinct values, numeric ranges, and basic data quality signals.",
+  "license": "MIT",
+  "dependencies": [],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "architecture_compatibility": [
+    "any"
+  ],
+  "installation_metadata": {
+    "format_status": "PROVISIONAL",
+    "manager": "Portfolio A manager contract pending"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m csv_data_profiler",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

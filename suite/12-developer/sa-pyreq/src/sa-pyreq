@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""sa-pyreq: list third-party imports of a Python project."""
+import argparse, ast, importlib.metadata, os, signal, sys, warnings
+
+VERSION = "1.0.0"
+SKIP = {".git", "node_modules", "__pycache__", ".venv", "venv", "env", "build", "dist", "site-packages"}
+NAMES = {"cv2": "opencv-python", "PIL": "Pillow", "yaml": "PyYAML", "bs4": "beautifulsoup4", "sklearn": "scikit-learn",
+         "dotenv": "python-dotenv", "Crypto": "pycryptodome", "serial": "pyserial", "dateutil": "python-dateutil", "git": "GitPython"}
+
+
+def scan(root):
+    imports, local, bad = set(), set(), []
+    for base, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP)
+        local.update(dirs)
+        for f in sorted(files):
+            if not f.endswith(".py"):
+                continue
+            local.add(f[:-3])
+            path = os.path.join(base, f)
+            try:
+                with open(path, "rb") as h, warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    tree = ast.parse(h.read())
+            except (OSError, SyntaxError, ValueError, RecursionError):
+                bad.append(path)
+                continue
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    imports.update(n.name.split(".")[0] for n in node.names)
+                elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+                    imports.add(node.module.split(".")[0])
+    return sorted(imports - local - set(sys.stdlib_module_names) - {"__future__"}), bad
+
+
+def requirement(module, pin):
+    name = NAMES.get(module, module)
+    if pin:
+        try:
+            return "%s==%s" % (name, importlib.metadata.version(name))
+        except importlib.metadata.PackageNotFoundError:
+            pass
+    return name
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-pyreq", description="Guess requirements from imports (check the result).")
+    p.add_argument("--version", action="version", version="sa-pyreq " + VERSION)
+    p.add_argument("folder", nargs="?", default=".")
+    p.add_argument("--pin", action="store_true", help="add installed versions")
+    p.add_argument("-o", "--output", help="write to a new file")
+    a = p.parse_args(argv)
+    if not os.path.isdir(a.folder):
+        print("sa-pyreq: not a folder: %s" % a.folder, file=sys.stderr)
+        return 2
+    found, bad = scan(a.folder)
+    for path in bad:
+        print("sa-pyreq: could not parse %s" % path, file=sys.stderr)
+    text = "".join(r + "\n" for r in sorted((requirement(m, a.pin) for m in found), key=str.lower))
+    if a.output:
+        try:
+            with open(a.output, "x", encoding="utf-8") as f:
+                f.write(text)
+        except OSError as e:
+            print("sa-pyreq: %s" % e, file=sys.stderr)
+            return 2
+    else:
+        sys.stdout.write(text)
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

@@ -1,0 +1,32 @@
+{
+  "package_id": 1516,
+  "name": "cloud-cost-estimator",
+  "stable_identifier": "org.sa4c.portfolio-b.cloud-cost-estimator",
+  "version": "0.1.0",
+  "category": "Cloud & DevOps Applications",
+  "description": "Estimate monthly infrastructure cost from user-supplied unit prices and usage quantities using transparent arithmetic; no cloud account access.",
+  "license": "MIT",
+  "dependencies": [],
+  "architecture_compatibility": [
+    "any"
+  ],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "installation_metadata": {
+    "format_status": "PROVISIONAL"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m cloud_cost_estimator",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

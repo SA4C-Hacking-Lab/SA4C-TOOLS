@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""sa-restore-check: prove that a sa-snapdir backup can really be restored. Never changes the backup."""
+import argparse, fnmatch, hashlib, json, os, random, re, shutil, stat, sys, tempfile
+
+VERSION = "1.0.0"
+MARKER = "sa-snapdir.json"
+CHUNK = 1 << 20
+SNAP = re.compile(r"(\d{8}-\d{6})(?:-(\d+))?\Z")
+HEX = re.compile(r"[0-9a-f]{64}\Z")
+
+
+class CheckError(Exception):
+    pass
+
+
+def safe(text):
+    return "".join(c if c.isprintable() else "?" for c in str(text))
+
+
+def human(n):
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024:
+            return "%d %s" % (n, unit) if unit == "B" else "%.1f %s" % (n, unit)
+        n /= 1024
+    return "%.1f TB" % n
+
+
+def snap_key(name):
+    m = SNAP.match(name)
+    return (m.group(1), int(m.group(2) or 0))
+
+
+def safe_rel(rel):
+    if (not isinstance(rel, str) or not rel or rel.startswith("/") or "\0" in rel or "\\" in rel
+            or any(p in ("", ".", "..") for p in rel.split("/")) or any(ord(c) < 32 for c in rel)):
+        raise ValueError("unsafe path %r" % safe(rel))
+    return rel
+
+
+def object_path(dest, digest):
+    return os.path.join(dest, "objects", digest[:2], digest)
+
+
+def open_repo(dest):
+    try:
+        with open(os.path.join(dest, MARKER), encoding="utf-8") as f:
+            marker = json.load(f)
+        if marker.get("format") != "sa-snapdir" or marker.get("version") != 1:
+            raise ValueError("unknown format or version")
+    except (OSError, ValueError, AttributeError) as e:
+        raise CheckError("not a sa-snapdir backup folder: %s (%s)" % (safe(dest), e))
+    folder = os.path.join(dest, "snapshots")
+    names = [n[:-5] for n in os.listdir(folder) if n.endswith(".json") and SNAP.match(n[:-5])] if os.path.isdir(folder) else []
+    return sorted(names, key=snap_key)
+
+
+def read_manifest(dest, name):
+    with open(os.path.join(dest, "snapshots", name + ".json"), encoding="utf-8") as f:
+        data = json.load(f)
+    files = data["files"]
+    if not isinstance(files, dict):
+        raise ValueError("files is not a table")
+    for rel, info in files.items():
+        safe_rel(rel)
+        if not HEX.match(info["sha256"]) or not isinstance(info["size"], int) or info["size"] < 0 or info.get("mode") not in (0o644, 0o755):
+            raise ValueError("bad entry for %s" % safe(rel))
+    return files
+
+
+def hash_file(path):
+    h, size = hashlib.sha256(), 0
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(CHUNK), b""):
+            h.update(block)
+            size += len(block)
+    return h.hexdigest(), size
+
+
+def pick(names, which):
+    if which == "all":
+        return names
+    if which == "latest":
+        return names[-1:]
+    if which not in names:
+        raise CheckError("no such snapshot: %s" % safe(which))
+    return [which]
+
+
+def check_data(dest, manifests, sample, everything, problems, notes):
+    wanted = {}
+    for name, files in manifests.items():
+        for rel, info in files.items():
+            if wanted.setdefault(info["sha256"], info["size"]) != info["size"]:
+                problems.append("%s: %s has a different size than the same data elsewhere" % (name, safe(rel)))
+    digests = sorted(wanted)
+    if sample and sample < len(digests):
+        digests = sorted(random.sample(digests, sample))
+        notes.append("only %d of %d stored items were checked (--sample)" % (sample, len(wanted)))
+    bad = set()
+    for digest in digests:
+        path = object_path(dest, digest)
+        if not os.path.isfile(path):
+            problems.append("stored data %s... is missing" % digest[:12])
+            bad.add(digest)
+            continue
+        try:
+            actual, size = hash_file(path)
+        except OSError as e:
+            problems.append("stored data %s... cannot be read: %s" % (digest[:12], e.strerror))
+            bad.add(digest)
+            continue
+        if actual != digest or size != wanted[digest]:
+            problems.append("stored data %s... is damaged (content does not match its name)" % digest[:12])
+            bad.add(digest)
+    unused = 0
+    for base, _, filenames in os.walk(os.path.join(dest, "objects")):
+        for f in filenames:
+            if HEX.match(f) and f not in wanted:
+                unused += 1
+                if everything:
+                    try:
+                        if hash_file(os.path.join(base, f))[0] != f:
+                            problems.append("unused stored data %s... is damaged" % f[:12])
+                    except OSError:
+                        problems.append("unused stored data %s... cannot be read" % f[:12])
+    if unused:
+        notes.append("%d stored item(s) belong to no snapshot (normal after interrupted backups; 'prune' removes them)" % unused)
+    return len(digests), bad
+
+
+def trial_restore(dest, name, files, tmp_dir, bad, problems):
+    needed = sum(i["size"] for i in files.values())
+    free = shutil.disk_usage(tmp_dir).free
+    if free < needed * 1.1 + (1 << 20):
+        problems.append("%s: not enough free space in %s for a trial restore (need %s, have %s); use --tmp-dir or --no-restore"
+                        % (name, safe(tmp_dir), human(needed), human(free)))
+        return 0
+    stage = tempfile.mkdtemp(prefix="sa-restore-check-", dir=tmp_dir)
+    done = 0
+    try:
+        for rel in sorted(files):
+            info = files[rel]
+            if info["sha256"] in bad:
+                problems.append("%s: cannot restore %s (its stored data is bad)" % (name, safe(rel)))
+                continue
+            out = os.path.join(stage, *rel.split("/"))
+            try:
+                os.makedirs(os.path.dirname(out), exist_ok=True)
+                with open(object_path(dest, info["sha256"]), "rb") as src, open(out, "xb") as dst:
+                    shutil.copyfileobj(src, dst, CHUNK)
+                os.chmod(out, info["mode"])
+                again, size = hash_file(out)  # read back what was written
+            except (OSError, ValueError) as e:
+                problems.append("%s: cannot write %s on this device: %s" % (name, safe(rel), getattr(e, "strerror", None) or e))
+                continue
+            if again != info["sha256"] or size != info["size"]:
+                problems.append("%s: %s was written wrongly (read-back differs)" % (name, safe(rel)))
+                continue
+            if bool(os.stat(out).st_mode & stat.S_IXUSR) != (info["mode"] == 0o755):
+                problems.append("%s: permission of %s was not kept" % (name, safe(rel)))
+            done += 1
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+    return done
+
+
+def compare_with_source(files, src, excludes, dest):
+    changed, missing, seen = [], [], set()
+    for rel, info in sorted(files.items()):
+        path = os.path.join(src, *rel.split("/"))
+        try:
+            st = os.lstat(path)
+            if not stat.S_ISREG(st.st_mode):
+                raise OSError
+        except OSError:
+            missing.append(rel)
+            continue
+        seen.add(rel)
+        if st.st_size != info["size"] or hash_file(path)[0] != info["sha256"]:
+            changed.append(rel)
+    new, dest_real = [], os.path.realpath(dest)
+    for base, dirs, names in os.walk(src):
+        dirs[:] = [d for d in sorted(dirs) if os.path.realpath(os.path.join(base, d)) != dest_real
+                   and not os.path.islink(os.path.join(base, d)) and not any(fnmatch.fnmatchcase(d, g) for g in excludes)]
+        for n in sorted(names):
+            full = os.path.join(base, n)
+            rel = os.path.relpath(full, src).replace(os.sep, "/")
+            if rel not in files and not os.path.islink(full) and not any(fnmatch.fnmatchcase(n, g) or fnmatch.fnmatchcase(rel, g) for g in excludes):
+                new.append(rel)
+    return changed, missing, new
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(
+        prog="sa-restore-check", description="Check that a sa-snapdir backup is intact and restorable.",
+        epilog="Exit codes: 0 backup is healthy, 1 problems found, 2 could not check.")
+    p.add_argument("backup", help="the sa-snapdir backup folder")
+    p.add_argument("-s", "--snapshot", default="latest", help="name, 'latest' (default) or 'all'")
+    p.add_argument("--sample", type=int, metavar="N", help="check only N random stored items (quick spot check)")
+    p.add_argument("--all-objects", action="store_true", help="also re-read data that belongs to no snapshot")
+    p.add_argument("--no-restore", action="store_true", help="skip the trial restore (only verify stored data)")
+    p.add_argument("--tmp-dir", help="where the trial restore is written (default: system temp folder)")
+    p.add_argument("--against", metavar="SRC", help="also compare with the live folder: what changed since the backup")
+    p.add_argument("-x", "--exclude", action="append", default=[], metavar="GLOB", help="ignore in --against")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--version", action="version", version="sa-restore-check " + VERSION)
+    a = p.parse_args(argv)
+    if a.sample is not None and a.sample < 1:
+        p.error("--sample must be at least 1")
+    try:
+        dest = os.path.abspath(a.backup)
+        names = open_repo(dest)
+        if not names:
+            raise CheckError("the backup has no snapshots")
+        chosen = pick(names, a.snapshot)
+        problems, notes, manifests = [], [], {}
+        for name in chosen:
+            try:
+                manifests[name] = read_manifest(dest, name)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+                problems.append("snapshot %s is damaged: %s" % (name, safe(e)))
+        if os.path.exists(os.path.join(dest, "lock")):
+            notes.append("a 'lock' file exists: a backup is running, or one stopped unexpectedly")
+        checked, bad = check_data(dest, manifests, a.sample, a.all_objects, problems, notes)
+        restored = {}
+        if not a.no_restore:
+            tmp_dir = a.tmp_dir or tempfile.gettempdir()
+            if not os.path.isdir(tmp_dir):
+                raise CheckError("not a folder: %s" % safe(tmp_dir))
+            for name, files in manifests.items():
+                restored[name] = trial_restore(dest, name, files, tmp_dir, bad, problems)
+        report = {"backup": dest, "snapshots": list(manifests), "stored_items_checked": checked,
+                  "files": {n: len(f) for n, f in manifests.items()}, "restored_ok": restored, "problems": problems, "notes": notes}
+        if a.against:
+            if not os.path.isdir(a.against):
+                raise CheckError("not a folder: %s" % safe(a.against))
+            last = chosen[-1]
+            if last in manifests:
+                c, m, n = compare_with_source(manifests[last], a.against, a.exclude, dest)
+                report["since_backup"] = {"snapshot": last, "changed": c, "deleted": m, "new": n}
+    except (CheckError, OSError) as e:
+        print("sa-restore-check: %s" % safe(e), file=sys.stderr)
+        return 2
+    if a.json:
+        print(json.dumps(report, ensure_ascii=False))
+    else:
+        print("backup: %s" % safe(dest))
+        print("snapshots checked: %s" % ", ".join(manifests) if manifests else "snapshots checked: none readable")
+        print("stored items re-read byte for byte: %d" % checked)
+        for n, count in restored.items():
+            print("trial restore of %s: %d of %d files written and read back correctly" % (n, count, len(manifests[n])))
+        if "since_backup" in report:
+            s = report["since_backup"]
+            print("since snapshot %s, in the live folder: %d changed, %d deleted, %d new" % (s["snapshot"], len(s["changed"]), len(s["deleted"]), len(s["new"])))
+            for label in ("changed", "deleted", "new"):
+                for rel in s[label][:10]:
+                    print("  %s: %s" % (label, safe(rel)))
+        for note in notes:
+            print("note: " + note)
+        for problem in problems:
+            print("PROBLEM: " + problem)
+        print("RESULT: %s" % ("BACKUP IS HEALTHY" if not problems else "%d PROBLEM(S) FOUND" % len(problems)))
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

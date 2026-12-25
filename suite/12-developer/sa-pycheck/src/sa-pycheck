@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""sa-pycheck: find syntax errors and common mistakes. Code is never run."""
+import argparse, ast, json, os, re, sys, warnings
+
+VERSION = "1.0.0"
+SKIP = {"__pycache__", "venv", "env", "node_modules", "site-packages", "build", "dist"}
+
+
+def used_names(tree):
+    """Names that are read, listed in __all__, or written inside string annotations."""
+    used, strings = set(), []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            used.add(node.id)
+        for field in ("annotation", "returns"):
+            part = getattr(node, field, None)
+            if isinstance(part, ast.AST):
+                strings.extend(ast.walk(part))
+        if isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if any(isinstance(t, ast.Name) and t.id == "__all__" for t in targets) and node.value:
+                strings.extend(ast.walk(node.value))
+    for node in strings:
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            used.update(re.findall(r"[^\W\d]\w*", node.value))
+    return used
+
+
+def inspect(tree, is_package):
+    used = used_names(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)) and not is_package:
+            if isinstance(node, ast.ImportFrom) and node.module == "__future__":
+                continue
+            for alias in node.names:
+                name = alias.asname or alias.name.split(".")[0]
+                if name != "*" and name not in used:
+                    yield node.lineno, "unused-import", "%r is imported but not used" % name
+        elif isinstance(node, ast.ExceptHandler) and node.type is None:
+            yield node.lineno, "bare-except", "'except:' also catches Ctrl+C; name the exception"
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            for d in node.args.defaults + node.args.kw_defaults:
+                if isinstance(d, (ast.List, ast.Dict, ast.Set)):
+                    yield d.lineno, "mutable-default", "default value is shared between calls"
+        elif isinstance(node, ast.Compare):
+            for op, right in zip(node.ops, node.comparators):
+                if isinstance(op, (ast.Eq, ast.NotEq)) and isinstance(right, ast.Constant) and right.value is None:
+                    yield node.lineno, "none-compare", "use 'is None' or 'is not None'"
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("eval", "exec"):
+            yield node.lineno, "eval", "%s() runs text as code; unsafe with outside input" % node.func.id
+        elif isinstance(node, ast.Assert) and isinstance(node.test, ast.Tuple) and node.test.elts:
+            yield node.lineno, "assert-tuple", "assert on a tuple is always true"
+        elif isinstance(node, ast.Dict):
+            seen = set()
+            for key in node.keys:
+                if isinstance(key, ast.Constant):
+                    if key.value in seen:
+                        yield key.lineno, "duplicate-key", "key %r appears twice" % key.value
+                    seen.add(key.value)
+
+
+def check(path):
+    with open(path, "rb") as f:
+        source = f.read()
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            compile(source, path, "exec", dont_inherit=True)
+            tree = ast.parse(source, path)
+        found = list(inspect(tree, os.path.basename(path) == "__init__.py"))
+    except SyntaxError as e:
+        return [(e.lineno or 0, "syntax", e.msg)]
+    except (ValueError, RecursionError, MemoryError) as e:
+        return [(0, "syntax", str(e) or type(e).__name__)]
+    lines = source.split(b"\n")
+    return sorted(x for x in set(found) if not (0 < x[0] <= len(lines) and b"# noqa" in lines[x[0] - 1]))
+
+
+def is_python(path):
+    if path.endswith(".py"):
+        return True
+    if "." in os.path.basename(path) or not os.path.isfile(path):
+        return False
+    try:
+        with open(path, "rb") as f:
+            first = f.readline(200)
+    except OSError:
+        return False
+    return first.startswith(b"#!") and b"python" in first
+
+
+def files(paths):
+    for path in paths:
+        if not os.path.isdir(path):
+            yield path
+            continue
+        for base, dirs, names in os.walk(path):
+            dirs[:] = sorted(d for d in dirs if d not in SKIP and not d.startswith("."))
+            for name in sorted(names):
+                full = os.path.join(base, name)
+                if not os.path.islink(full) and is_python(full):
+                    yield full
+
+
+def shown(text):
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in text)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(
+        prog="sa-pycheck", description="Check Python files without running them.",
+        epilog="Put '# noqa' on a line to silence it. Exit codes: 0 clean, 1 issues, 2 error.")
+    p.add_argument("paths", nargs="*", default=["."])
+    p.add_argument("--syntax-only", action="store_true")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--version", action="version", version="sa-pycheck " + VERSION)
+    a = p.parse_args(argv)
+    issues, count, failed = [], 0, False
+    for path in files(a.paths):
+        try:
+            found = check(path)
+        except OSError as e:
+            print("sa-pycheck: %s: %s" % (shown(path), e.strerror), file=sys.stderr)
+            failed = True
+            continue
+        count += 1
+        issues += [{"file": path, "line": line, "code": code, "message": msg}
+                   for line, code, msg in found if not a.syntax_only or code == "syntax"]
+    if a.json:
+        print(json.dumps(issues))
+    else:
+        for i in issues:
+            print("%s:%d: %s: %s" % (shown(i["file"]), i["line"], i["code"], shown(i["message"])))
+        print("%d file(s), %d issue(s)" % (count, len(issues)))
+    return 2 if failed else (1 if issues else 0)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

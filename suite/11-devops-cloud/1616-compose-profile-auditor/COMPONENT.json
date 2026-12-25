@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1616,
+  "name": "compose-profile-auditor",
+  "language": "python",
+  "entrypoint": "compose_profile_auditor.py",
+  "description": "Inspect Docker Compose YAML text for declared profiles and services without requiring a YAML dependency.",
+  "dependencies": []
+}

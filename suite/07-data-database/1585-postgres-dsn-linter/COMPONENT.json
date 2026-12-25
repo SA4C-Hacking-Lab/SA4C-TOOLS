@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1585,
+  "name": "postgres-dsn-linter",
+  "language": "python",
+  "entrypoint": "postgres_dsn_linter.py",
+  "description": "Lint PostgreSQL connection URLs without printing credentials or query secrets.",
+  "dependencies": []
+}

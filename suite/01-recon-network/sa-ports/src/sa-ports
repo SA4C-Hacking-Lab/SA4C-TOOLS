@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""sa-ports: show ports listening on this device. Read-only."""
+import argparse, json, os, socket, struct, sys
+
+VERSION = "1.0.0"
+PROC = os.environ.get("SA_PORTS_PROC", "/proc")
+TABLES = (("tcp", "0A"), ("tcp6", "0A"), ("udp", "07"), ("udp6", "07"))
+
+
+def address(hexed):
+    raw = b"".join(struct.pack("<I", int(hexed[i:i + 8], 16)) for i in range(0, len(hexed), 8))
+    return socket.inet_ntop(socket.AF_INET if len(raw) == 4 else socket.AF_INET6, raw)
+
+
+def listening():
+    """Return (rows, unreadable table names)."""
+    rows, denied = [], []
+    for proto, state in TABLES:
+        try:
+            with open(os.path.join(PROC, "net", proto)) as f:
+                lines = f.read().splitlines()[1:]
+        except OSError:
+            denied.append(proto)
+            continue
+        for line in lines:
+            part = line.split()
+            try:
+                if part[3] != state:
+                    continue
+                host, port = part[1].split(":")
+                rows.append({"proto": proto, "address": address(host), "port": int(port, 16), "inode": part[9]})
+            except (IndexError, ValueError, struct.error):
+                continue
+    return rows, denied
+
+
+def owners():
+    """Map socket inode -> 'pid/name' for processes we are allowed to see."""
+    found = {}
+    try:
+        pids = [p for p in os.listdir(PROC) if p.isdigit()]
+    except OSError:
+        return found
+    for pid in pids:
+        base = os.path.join(PROC, pid)
+        try:
+            with open(os.path.join(base, "comm"), errors="replace") as f:
+                name = "".join(c for c in f.read().strip() if c.isprintable())
+            fds = os.listdir(os.path.join(base, "fd"))
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                link = os.readlink(os.path.join(base, "fd", fd))
+            except OSError:
+                continue
+            if link.startswith("socket:["):
+                found[link[8:-1]] = "%s/%s" % (pid, name)
+    return found
+
+
+def parse_range(text):
+    first, _, last = text.partition("-")
+    a, b = int(first), int(last or first)
+    if not 1 <= a <= b <= 65535:
+        raise argparse.ArgumentTypeError("use PORT or FIRST-LAST within 1-65535")
+    return range(a, b + 1)
+
+
+def probe(ports):
+    """TCP connect test against this device only (127.0.0.1)."""
+    open_ports = []
+    for port in ports:
+        with socket.socket() as s:
+            s.settimeout(0.2)
+            if s.connect_ex(("127.0.0.1", port)) == 0 and s.getsockname() != s.getpeername():
+                open_ports.append(port)
+    return open_ports
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-ports", description="Show listening ports on this device.",
+                                epilog="Exit codes: 0 ok, 2 information not available.")
+    p.add_argument("--probe", type=parse_range, metavar="RANGE",
+                   help="test local TCP ports by connecting to 127.0.0.1, e.g. 8000-8100")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--version", action="version", version="sa-ports " + VERSION)
+    a = p.parse_args(argv)
+    if a.probe is not None:
+        found = probe(a.probe)
+        if a.json:
+            print(json.dumps({"open": found}))
+        else:
+            for port in found:
+                print("127.0.0.1:%d open" % port)
+            print("%d open of %d checked" % (len(found), len(a.probe)))
+        return 0
+    rows, denied = listening()
+    if len(denied) == len(TABLES):
+        print("sa-ports: the system does not allow reading the port list (normal on Android 10+).\n"
+              "Try: sa-ports --probe 1024-65535", file=sys.stderr)
+        return 2
+    who = owners()
+    for r in rows:
+        r["process"] = who.get(r.pop("inode"))
+    rows.sort(key=lambda r: (r["port"], r["proto"], r["address"]))
+    if a.json:
+        print(json.dumps({"ports": rows, "unreadable": denied}))
+    else:
+        print("%-5s %6s  %-24s %s" % ("PROTO", "PORT", "ADDRESS", "PROCESS"))
+        for r in rows:
+            print("%-5s %6d  %-24s %s" % (r["proto"], r["port"], r["address"], r["process"] or "-"))
+    if denied:
+        print("sa-ports: could not read: " + ", ".join(denied), file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,25 @@
+{
+  "package_id": 1634,
+  "name": "docker-compose-env-auditor",
+  "stable_identifier": "org.sa4c.portfolio-b.docker-compose-env-auditor",
+  "version": "0.1.0",
+  "category": "Programming, Data Engineering & DevOps Tools",
+  "description": "Find unresolved environment-variable references in Compose YAML text using a conservative parser.",
+  "license": "MIT",
+  "dependencies": [],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "architecture_compatibility": [
+    "any"
+  ],
+  "installation_metadata": {
+    "format_status": "PROVISIONAL",
+    "manager": "Portfolio A manager contract pending"
+  },
+  "execution_entry_point": "python -m docker_compose_env_auditor",
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

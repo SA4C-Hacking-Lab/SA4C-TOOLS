@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1623,
+  "name": "python-requirements-lock-diff",
+  "language": "python",
+  "entrypoint": "python python_requirements_lock_diff.py",
+  "description": "Compare two pip requirements/lock text files and report added, removed, and version-changed pins.",
+  "dependencies": []
+}

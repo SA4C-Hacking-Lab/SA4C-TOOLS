@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""sa-pkg-why: explain why a package is installed (apt/dpkg systems). Read-only."""
+import argparse, json, os, re, shutil, subprocess, sys
+
+VERSION = "1.0.0"
+MAX_PACKAGES = 20000
+BATCH = 200
+NAME = re.compile(r"[a-z0-9][a-z0-9+.:-]*\Z")  # \Z, not $: "$" would accept a trailing newline
+RDEP_FLAGS = ("--installed", "--no-recommends", "--no-suggests", "--no-conflicts",
+              "--no-breaks", "--no-replaces", "--no-enhances")
+
+
+class PkgError(Exception):
+    pass
+
+
+def run(tool, *args):
+    directory = os.environ.get("SA_PKG_BIN")
+    path = os.path.join(directory, tool) if directory else shutil.which(tool)
+    if not path or not os.path.exists(path):
+        raise PkgError("%s was not found; this tool needs apt and dpkg" % tool)
+    r = subprocess.run([path, *args], capture_output=True, env=dict(os.environ, LC_ALL="C"), timeout=120)
+    return r.returncode, r.stdout.decode("utf-8", "replace")
+
+
+def installed_info(package):
+    code, out = run("dpkg-query", "-W", "-f=${Status}\t${Version}\t${Essential}\n", package)
+    if code != 0:
+        return None
+    status, version, essential = (out.strip("\n").split("\t") + ["", "", ""])[:3]
+    if not status.endswith(" installed"):
+        return None
+    return {"version": version, "essential": essential == "yes"}
+
+
+def manual_set():
+    code, out = run("apt-mark", "showmanual")
+    if code != 0:
+        raise PkgError("apt-mark could not list manually installed packages")
+    return set(out.split())
+
+
+def dependents_many(packages):
+    """For each package: installed packages that depend on it, as {name: [(who, one_of_alternatives)]}."""
+    found = {}
+    for i in range(0, len(packages), BATCH):
+        batch = packages[i:i + BATCH]
+        code, out = run("apt-cache", "rdepends", *RDEP_FLAGS, "--", *batch)
+        if code != 0:
+            raise PkgError("apt-cache could not read reverse dependencies")
+        current = reading = None
+        for line in out.splitlines():
+            if line and not line[0].isspace() and line.strip() != "Reverse Depends:":
+                current, reading = line.strip(), False
+                found.setdefault(current, {})
+            elif line.strip() == "Reverse Depends:":
+                reading = True
+            elif reading and current and line.strip():
+                alt = line.lstrip().startswith("|")
+                name = line.strip().lstrip("|").strip()
+                if NAME.match(name) and name != current:
+                    found[current][name] = found[current].get(name, True) and alt
+    return {k: sorted(v.items()) for k, v in found.items()}
+
+
+def explain(package):
+    info = installed_info(package)
+    if info is None:
+        return None
+    manual = manual_set()
+    result = {"package": package, "version": info["version"], "essential": info["essential"],
+              "manual": package in manual, "dependents": [], "chains": [], "complete": True}
+    parents = {package: None}
+    frontier, direct = [package], None
+    while frontier:
+        if len(parents) > MAX_PACKAGES:
+            result["complete"] = False
+            break
+        found = dependents_many(frontier)
+        following = []
+        for current in frontier:
+            items = found.get(current, [])
+            if current == package:
+                direct = items
+            for name, alt in items:
+                if name not in parents:
+                    parents[name] = (current, alt)
+                    following.append(name)
+        frontier = following
+    result["dependents"] = [{"name": n, "alternative": alt} for n, alt in (direct or [])]
+    for name in sorted(parents):
+        if name != package and name in manual:
+            chain, node, weak = [], name, False
+            while parents[node] is not None:
+                chain.append(node)
+                node, alt = parents[node]
+                weak = weak or alt
+            chain.append(package)
+            result["chains"].append({"manual": name, "path": chain, "maybe": weak})  # manual ... package
+    result["chains"].sort(key=lambda c: (len(c["path"]), c["manual"]))
+    return result
+
+
+def show(r):
+    out = ["%s %s%s" % (r["package"], r["version"], " (essential: apt will not remove it)" if r["essential"] else "")]
+    if r["manual"]:
+        out.append("Installed because you (or a script) asked for it.")
+    if r["chains"]:
+        out.append("Needed by packages you installed (A -> B means A depends on B):" if not r["manual"] else "Also needed by (A -> B means A depends on B):")
+        for c in r["chains"][:5]:
+            out.append("  " + " -> ".join(c["path"]) + ("   (via one of several alternatives)" if c["maybe"] else ""))
+        if len(r["chains"]) > 5:
+            out.append("  ... and %d more" % (len(r["chains"]) - 5))
+    if not r["manual"] and not r["chains"]:
+        if r["dependents"]:
+            out.append("Needed by %s, but no manually installed package leads to it." % ", ".join(d["name"] for d in r["dependents"][:5]))
+        else:
+            out.append("Installed automatically, and no installed package needs it now (candidate for 'apt autoremove').")
+    if r["dependents"]:
+        shown = ", ".join(d["name"] + ("?" if d["alternative"] else "") for d in r["dependents"][:12])
+        out.append("Direct dependents (%d): %s%s" % (len(r["dependents"]), shown, " ..." if len(r["dependents"]) > 12 else ""))
+    if not r["complete"]:
+        out.append("Search stopped early; the list may be incomplete.")
+    return "\n".join(out)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(
+        prog="sa-pkg-why", description="Explain why a package is installed.",
+        epilog="Exit codes: 0 explained, 1 not installed, 2 error. '?' marks 'one of several alternatives'.")
+    p.add_argument("package")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--version", action="version", version="sa-pkg-why " + VERSION)
+    a = p.parse_args(argv)
+    if not NAME.match(a.package):
+        p.error("not a valid package name: %r" % a.package)
+    try:
+        result = explain(a.package)
+    except (PkgError, OSError, subprocess.SubprocessError) as e:
+        print("sa-pkg-why: %s" % e, file=sys.stderr)
+        return 2
+    if result is None:
+        print("%s is not installed" % a.package, file=sys.stderr)
+        return 1
+    print(json.dumps(result) if a.json else show(result))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,32 @@
+{
+  "package_id": 1543,
+  "name": "markdown-reference-auditor",
+  "stable_identifier": "org.sa4c.portfolio-b.markdown-reference-auditor",
+  "version": "0.1.0",
+  "category": "Web & API Engineering Applications",
+  "description": "Audit Markdown reference-style link definitions for duplicate labels and unresolved uses.",
+  "license": "MIT",
+  "dependencies": [],
+  "architecture_compatibility": [
+    "any"
+  ],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "installation_metadata": {
+    "format_status": "PROVISIONAL"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m markdown_reference_auditor",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

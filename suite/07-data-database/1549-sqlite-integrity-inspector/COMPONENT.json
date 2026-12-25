@@ -1,0 +1,32 @@
+{
+  "package_id": 1549,
+  "name": "sqlite-integrity-inspector",
+  "stable_identifier": "org.sa4c.portfolio-b.sqlite-integrity-inspector",
+  "version": "0.1.0",
+  "category": "Database & Data Engineering Applications",
+  "description": "Run SQLite integrity and foreign-key checks against a local database in read-only mode.",
+  "license": "MIT",
+  "dependencies": [],
+  "architecture_compatibility": [
+    "any"
+  ],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "installation_metadata": {
+    "format_status": "PROVISIONAL"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m sqlite_integrity_inspector",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

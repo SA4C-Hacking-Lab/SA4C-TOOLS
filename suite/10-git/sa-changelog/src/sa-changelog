@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""sa-changelog: a draft changelog from commit subjects."""
+import argparse, re, signal, subprocess, sys
+
+VERSION = "1.0.0"
+GROUPS = {"feat": "Features", "fix": "Fixes", "docs": "Documentation", "perf": "Performance", "refactor": "Refactoring", "test": "Tests"}
+
+
+def git(repo, *args):
+    r = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, errors="replace")
+    if r.returncode:
+        raise RuntimeError(r.stderr.strip() or "git failed")
+    return r.stdout
+
+
+def group(subjects):
+    out = {}
+    for sha, subject in subjects:
+        m = re.match(r"(\w+)(\([^)]*\))?(!)?:\s*(.+)", subject)
+        if m and m.group(3):
+            title, text = "Breaking changes", m.group(4)
+        elif m and m.group(1).lower() in GROUPS:
+            title, text = GROUPS[m.group(1).lower()], m.group(4)
+        else:
+            title, text = "Other", subject
+        out.setdefault(title, []).append("- %s (%s)" % (text, sha))
+    return out
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-changelog", description="Since the last tag unless --since is given.")
+    p.add_argument("--version", action="version", version="sa-changelog " + VERSION)
+    p.add_argument("repo", nargs="?", default=".")
+    p.add_argument("--since", help="tag or commit")
+    p.add_argument("--title", default="Unreleased")
+    a = p.parse_args(argv)
+    try:
+        since = a.since
+        if since is None:
+            try:
+                since = git(a.repo, "describe", "--tags", "--abbrev=0").strip()
+            except RuntimeError:
+                since = ""
+        if since:
+            git(a.repo, "rev-parse", "--verify", "--quiet", "--end-of-options", since + "^{commit}")
+        rng = since + "..HEAD" if since else "HEAD"
+        log = git(a.repo, "log", "--no-merges", "--format=%h%x00%s", rng, "--")
+        groups = group(line.split("\0", 1) for line in log.splitlines())
+        print("## %s" % a.title)
+        for title in ["Breaking changes", *GROUPS.values(), "Other"]:
+            if title in groups:
+                print("\n### %s\n%s" % (title, "\n".join(groups[title])))
+        return 0
+    except (RuntimeError, OSError) as e:
+        print("sa-changelog: %s" % e, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

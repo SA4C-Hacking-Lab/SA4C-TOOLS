@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": 1568,
+  "name": "source-license-header-checker",
+  "version": "0.1.0",
+  "category": "Programming Language & Development Tools",
+  "entrypoint": "source_license_header_checker:main",
+  "runtime": "python>=3.11",
+  "dependencies": []
+}

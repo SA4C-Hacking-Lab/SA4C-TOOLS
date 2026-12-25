@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""sa-xml: check, format and query XML. Reads only; DOCTYPE and ENTITY declarations are refused."""
+import argparse, signal, sys, xml.etree.ElementTree as ET
+from xml.parsers import expat
+
+VERSION = "1.0.0"
+MAX_BYTES = 20 << 20
+MAX_DEPTH = 200
+
+
+class XmlError(Exception):
+    pass
+
+
+def safe(text):
+    return "".join(c if c.isprintable() or c in "\n\t" else "?" for c in str(text))
+
+
+class Builder:
+    """Builds the tree straight from expat: limits nesting, refuses DTD tricks, and keeps comments and
+    instructions that sit outside the root element."""
+
+    def __init__(self, allow_doctype):
+        self.allow_doctype = allow_doctype
+        self.stack, self.data, self.last, self.root = [], [], None, None
+        self.depth = self.max_depth = self.count = self.comments = 0
+        self.before, self.after, self.namespaces = [], [], []
+
+    @staticmethod
+    def name(raw):
+        uri, sep, local = raw.partition(" ")
+        return "{%s}%s" % (uri, local) if sep else raw
+
+    def flush(self):
+        if self.data:
+            text = "".join(self.data)
+            self.data = []
+            if self.last is not None:
+                self.last.tail = text
+            elif self.stack:
+                self.stack[-1].text = text
+
+    def start(self, raw, attrs):
+        self.flush()
+        self.depth += 1
+        self.count += 1
+        self.max_depth = max(self.max_depth, self.depth)
+        if self.depth > MAX_DEPTH:
+            raise XmlError("elements are nested more than %d levels deep" % MAX_DEPTH)
+        elem = ET.Element(self.name(raw), {self.name(k): v for k, v in attrs.items()})
+        if self.stack:
+            self.stack[-1].append(elem)
+        else:
+            self.root = elem
+        self.stack.append(elem)
+        self.last = None
+
+    def end(self, raw):
+        self.flush()
+        self.last = self.stack.pop()
+        self.depth -= 1
+
+    def character(self, text):
+        self.data.append(text)
+
+    def start_ns(self, prefix, uri):
+        self.namespaces.append((prefix or "", uri or ""))
+
+    def comment(self, text):
+        self.comments += 1
+        self.flush()
+        if self.stack:
+            elem = ET.Comment(text)
+            self.stack[-1].append(elem)
+            self.last = elem
+        else:
+            (self.after if self.root is not None else self.before).append("<!--%s-->" % text)
+
+    def pi(self, target, text):
+        self.flush()
+        if self.stack:
+            elem = ET.ProcessingInstruction(target, text)
+            self.stack[-1].append(elem)
+            self.last = elem
+        else:
+            (self.after if self.root is not None else self.before).append("<?%s%s?>" % (target, " " + text if text else ""))
+
+    def doctype(self, *args):
+        if not self.allow_doctype:
+            raise XmlError("DOCTYPE is refused (use --allow-doctype for check and query; fmt never allows it)")
+
+    def entity(self, *args):
+        raise XmlError("ENTITY declarations are refused: they can hide entity bombs and attempts to read other files")
+
+
+def parse(data, allow_doctype=False):
+    if len(data) > MAX_BYTES:
+        raise XmlError("file is larger than %d MB" % (MAX_BYTES >> 20))
+    if not data.strip():
+        raise XmlError("the file is empty")
+    builder = Builder(allow_doctype)
+    parser = expat.ParserCreate(None, " ")
+    parser.buffer_text = True
+    parser.StartElementHandler = builder.start
+    parser.EndElementHandler = builder.end
+    parser.CharacterDataHandler = builder.character
+    parser.CommentHandler = builder.comment
+    parser.ProcessingInstructionHandler = builder.pi
+    parser.StartNamespaceDeclHandler = builder.start_ns
+    parser.StartDoctypeDeclHandler = builder.doctype
+    parser.EntityDeclHandler = builder.entity
+    try:
+        parser.Parse(data, True)
+    except expat.ExpatError as e:
+        raise XmlError("not well-formed XML: %s" % expat.ErrorString(e.code) + " (line %d, column %d)" % (e.lineno, e.offset))
+    except (RecursionError, MemoryError):
+        raise XmlError("document is too complex")
+    except (LookupError, ValueError, UnicodeError) as e:
+        raise XmlError("unknown or unsupported text encoding in the file (%s)" % e)
+    return builder.root, builder
+
+
+def read_input(path):
+    if path == "-":
+        data = sys.stdin.buffer.read(MAX_BYTES + 1)
+    else:
+        with open(path, "rb") as f:
+            data = f.read(MAX_BYTES + 1)
+    return data
+
+
+def canon(elem):
+    """Meaning of a tree, ignoring whitespace that sits only between elements."""
+    def text(t):
+        return t if t and t.strip() else ""
+    if elem.tag is ET.Comment or elem.tag is ET.ProcessingInstruction:
+        return ("#" + ("comment" if elem.tag is ET.Comment else "pi"), elem.text)
+    return (elem.tag, tuple(sorted(elem.attrib.items())), text(elem.text),
+            tuple((canon(c), text(c.tail)) for c in elem))
+
+
+def format_xml(root, builder, had_declaration):
+    saved = dict(ET._namespace_map)
+    try:
+        for prefix, uri in builder.namespaces:
+            try:
+                ET.register_namespace(prefix, uri)
+            except ValueError:
+                pass
+        ET.indent(root, space="  ")
+        body = ET.tostring(root, encoding="unicode")
+    finally:
+        ET._namespace_map.clear()
+        ET._namespace_map.update(saved)
+    parts = ['<?xml version="1.0" encoding="UTF-8"?>'] if had_declaration else []
+    parts += builder.before + [body] + builder.after
+    return "\n".join(parts) + "\n"
+
+
+def verify_same(original, builder, text):
+    again_root, again = parse(text.encode("utf-8"))
+    lost = sorted(set(builder.namespaces) - set(again.namespaces))
+    if lost:
+        raise XmlError("formatting would drop the namespace declaration xmlns%s=%r (it may be used inside values); file left unchanged"
+                       % (":" + lost[0][0] if lost[0][0] else "", lost[0][1]))
+    if canon(original) != canon(again_root):
+        raise XmlError("formatting would change the meaning of the document; refusing")
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(
+        prog="sa-xml", description="Check, format and query XML files. Files are never modified; output goes to the screen.",
+        epilog="Exit codes: 0 ok, 1 query matched nothing, 2 invalid XML, refused input or usage error.")
+    p.add_argument("--version", action="version", version="sa-xml " + VERSION)
+    sub = p.add_subparsers(dest="command", required=True)
+    c = sub.add_parser("check", help="is it well-formed? plus a short summary")
+    c.add_argument("file")
+    c.add_argument("--allow-doctype", action="store_true")
+    f = sub.add_parser("fmt", help="print an indented copy (whitespace between elements changes)")
+    f.add_argument("file")
+    q = sub.add_parser("query", help="find elements (ElementTree paths such as .//item[@id='3'])")
+    q.add_argument("file")
+    q.add_argument("path")
+    q.add_argument("--ns", action="append", default=[], metavar="PREFIX=URI", help="namespace prefix used in PATH")
+    mode = q.add_mutually_exclusive_group()
+    mode.add_argument("--attr", metavar="NAME", help="print this attribute of each match")
+    mode.add_argument("--xml", action="store_true", help="print each match as XML")
+    q.add_argument("--count", action="store_true")
+    q.add_argument("--allow-doctype", action="store_true")
+    a = p.parse_args(argv)
+    try:
+        data = read_input(a.file)
+        root, builder = parse(data, getattr(a, "allow_doctype", False))
+        if a.command == "check":
+            print("OK: well-formed XML")
+            print("root element: %s" % safe(root.tag))
+            print("elements: %d, deepest nesting: %d, comments: %d" % (builder.count, builder.max_depth, builder.comments))
+            for prefix, uri in dict.fromkeys(builder.namespaces):
+                print("namespace %s = %s" % (safe(prefix or "(default)"), safe(uri)))
+            return 0
+        if a.command == "fmt":
+            text = format_xml(root, builder, data.lstrip(b"\xef\xbb\xbf").startswith(b"<?xml"))
+            verify_same(root, builder, text)
+            sys.stdout.buffer.write(text.encode("utf-8"))
+            return 0
+        namespaces = {}
+        for item in a.ns:
+            prefix, sep, uri = item.partition("=")
+            if not sep or not prefix:
+                raise XmlError("--ns must look like PREFIX=URI")
+            namespaces[prefix] = uri
+        if a.path.startswith("/"):
+            raise XmlError("paths start at the root element; use .//tag to search everywhere (for example .//item)")
+        try:
+            matches = root.findall(a.path, namespaces or None)
+        except (SyntaxError, KeyError, ValueError, TypeError, AttributeError, IndexError, RecursionError) as e:
+            raise XmlError("cannot use that path: %s" % e)
+        if a.count:
+            print(len(matches))
+            return 0 if matches else 1
+        shown = 0
+        saved = dict(ET._namespace_map)
+        try:
+            for prefix, uri in builder.namespaces:
+                try:
+                    ET.register_namespace(prefix, uri)
+                except ValueError:
+                    pass
+            for m in matches:
+                if a.attr:
+                    if a.attr in m.attrib:
+                        print(safe(m.attrib[a.attr]))
+                        shown += 1
+                elif a.xml:
+                    print(safe(ET.tostring(m, encoding="unicode").rstrip()))
+                    shown += 1
+                else:
+                    print(safe("".join(m.itertext()).strip()))
+                    shown += 1
+        finally:
+            ET._namespace_map.clear()
+            ET._namespace_map.update(saved)
+        return 0 if shown else 1
+    except (XmlError, OSError) as e:
+        print("sa-xml: %s" % safe(e), file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)  # "| head" closes the pipe early: end quietly, no error text
+    sys.exit(main())

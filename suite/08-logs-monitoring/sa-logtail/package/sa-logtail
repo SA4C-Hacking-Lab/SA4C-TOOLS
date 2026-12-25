@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""sa-logtail: follow several log files with coloured names."""
+import argparse, os, re, signal, stat, sys, time
+
+VERSION = "1.0.0"
+CHUNK = 1 << 16
+
+
+class Tail:
+    def __init__(self, path, lines):
+        self.path, self.f, self.ino, self.rest = path, None, None, b""
+        self.open()
+        size = self.f.seek(0, 2)
+        self.f.seek(max(0, size - (1 << 20)))
+        data = self.f.read()
+        *done, self.rest = data.split(b"\n")
+        self.first = done[-lines:] if lines else []
+
+    def open(self):
+        if not stat.S_ISREG(os.stat(self.path).st_mode):
+            raise OSError("not a regular file: %s" % self.path)
+        if self.f:
+            self.f.close()
+        self.f = open(self.path, "rb")
+        self.ino = os.fstat(self.f.fileno()).st_ino
+
+    def split(self, data):
+        *done, self.rest = (self.rest + data).split(b"\n")
+        if len(self.rest) > CHUNK:
+            done.append(self.rest)
+            self.rest = b""
+        return done
+
+    def poll(self):
+        out = self.split(self.f.read())
+        try:
+            st = os.stat(self.path)
+        except OSError:
+            return out  # rotated away; wait for the new file
+        if st.st_ino != self.ino:
+            self.open()
+            self.rest = b""
+            out += self.split(self.f.read())
+        elif st.st_size < self.f.tell():
+            self.f.seek(0)
+            self.rest = b""
+            out += self.split(self.f.read())
+        return out
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-logtail", description="Like tail -F for several files.")
+    p.add_argument("--version", action="version", version="sa-logtail " + VERSION)
+    p.add_argument("files", nargs="+")
+    p.add_argument("-n", "--lines", type=int, default=10)
+    p.add_argument("-g", "--grep", help="show only lines matching this pattern")
+    p.add_argument("--no-follow", action="store_true")
+    p.add_argument("--no-color", action="store_true")
+    a = p.parse_args(argv)
+    if a.lines < 0:
+        p.error("lines must be 0 or more")
+    try:
+        rx = re.compile(a.grep) if a.grep else None
+        tails = [Tail(path, a.lines) for path in a.files]
+    except (OSError, re.error) as e:
+        print("sa-logtail: %s" % e, file=sys.stderr)
+        return 2
+    color = not a.no_color and sys.stdout.isatty() and "NO_COLOR" not in os.environ
+
+    def show(i, raw):
+        text = "".join(c if c.isprintable() or c == "\t" else "?" for c in raw.rstrip(b"\r").decode("utf-8", "replace"))
+        if rx and not rx.search(text):
+            return
+        name = os.path.basename(tails[i].path)
+        if color:
+            name = "\x1b[%dm%s\x1b[0m" % (31 + i % 6, name)
+        print("%s| %s" % (name, text) if len(tails) > 1 else text, flush=True)
+
+    try:
+        for i, t in enumerate(tails):
+            for raw in t.first:
+                show(i, raw)
+            if a.no_follow and t.rest:
+                show(i, t.rest)
+        while not a.no_follow:
+            for i, t in enumerate(tails):
+                for raw in t.poll():
+                    show(i, raw)
+            time.sleep(0.3)
+        return 0
+    except KeyboardInterrupt:
+        return 130
+    except OSError as e:
+        print("sa-logtail: %s" % e, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

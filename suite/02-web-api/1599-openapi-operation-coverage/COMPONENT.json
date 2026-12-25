@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1599,
+  "name": "openapi-operation-coverage",
+  "language": "python",
+  "entrypoint": "openapi_operation_coverage.py",
+  "description": "Compare OpenAPI operations against a local route inventory.",
+  "dependencies": []
+}

@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+"""sa-sync: make folder DST match folder SRC (one way). Shows the plan first; nothing is ever deleted outright."""
+import argparse, fnmatch, hashlib, os, shutil, stat, sys, tempfile, time
+
+VERSION = "1.0.0"
+TRASH = ".sa-sync-trash"
+LOCK = ".sa-sync.lock"
+TMP = ".sa-sync-tmp-"
+TOLERANCE_NS = 2 * 10 ** 9  # FAT and some Android storage keep times to 2 seconds
+CHUNK = 1 << 20
+
+
+class SyncError(Exception):
+    pass
+
+
+def safe(text):
+    return "".join(c if c.isprintable() else "?" for c in str(text))
+
+
+def reserved(name):
+    return name in (TRASH, LOCK) or name.startswith(TMP)
+
+
+def scan(root, excludes):
+    """Return (files, dirs, others): rel path -> lstat. Symlinks and special files go to 'others' and are never followed."""
+    files, dirs, others = {}, {}, {}
+
+    def fail(error):
+        raise SyncError("cannot read %s (%s); stopping so nothing is mistaken for missing" % (safe(error.filename), error.strerror))
+
+    for base, dirnames, filenames in os.walk(root, onerror=fail):
+        keep = []
+        for d in sorted(dirnames):
+            full = os.path.join(base, d)
+            rel = os.path.relpath(full, root).replace(os.sep, "/")
+            if reserved(d) or any(fnmatch.fnmatchcase(d, g) or fnmatch.fnmatchcase(rel, g) for g in excludes):
+                continue
+            st = os.lstat(full)
+            if stat.S_ISLNK(st.st_mode):
+                others[rel] = st
+            else:
+                dirs[rel] = st
+                keep.append(d)
+        dirnames[:] = keep
+        for n in sorted(filenames):
+            full = os.path.join(base, n)
+            rel = os.path.relpath(full, root).replace(os.sep, "/")
+            if reserved(n) or any(fnmatch.fnmatchcase(n, g) or fnmatch.fnmatchcase(rel, g) for g in excludes):
+                continue
+            st = os.lstat(full)
+            (files if stat.S_ISREG(st.st_mode) else others)[rel] = st
+    return files, dirs, others
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(CHUNK), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def same(src, dst, s, d, deep):
+    if s.st_size != d.st_size:
+        return False
+    if (s.st_mode & 0o111 != 0) != (d.st_mode & 0o111 != 0):
+        return False
+    if deep:
+        return digest(src) == digest(dst)
+    return abs(s.st_mtime_ns - d.st_mtime_ns) <= TOLERANCE_NS
+
+
+def make_plan(src, dst, excludes, deep, delete):
+    sf, sd, so = scan(src, excludes)
+    df, dd, do = scan(dst, excludes)
+    plan = {"mkdir": [], "copy": [], "update": [], "delete": [], "conflict": [], "skipped": sorted(so), "same": 0}
+    for rel in sorted(sd):
+        if rel in df or rel in do:
+            plan["conflict"].append((rel, "folder in SRC, but a file or link in DST"))
+        elif rel not in dd:
+            plan["mkdir"].append(rel)
+    for rel in sorted(sf):
+        if rel in dd or rel in do:
+            plan["conflict"].append((rel, "file in SRC, but a folder or link in DST"))
+        elif rel not in df:
+            plan["copy"].append(rel)
+        elif same(os.path.join(src, *rel.split("/")), os.path.join(dst, *rel.split("/")), sf[rel], df[rel], deep):
+            plan["same"] += 1
+        else:
+            plan["update"].append(rel)
+    if delete:
+        extra = [r for r in list(df) + list(do) if r not in sf and r not in so]
+        plan["delete"] = sorted(extra)
+        gone_dirs = [r for r in dd if r not in sd]
+        plan["delete_dirs"] = sorted(gone_dirs, key=lambda r: -r.count("/"))
+    else:
+        plan["delete_dirs"] = []
+    plan["totals"] = (len(sf), len(df) + len(do))
+    return plan
+
+
+def guard(plan, allow_mass):
+    src_files, dst_files = plan["totals"]
+    if plan["delete"] and not allow_mass and dst_files:
+        if src_files == 0:
+            raise SyncError("SRC has no files but DST has %d; refusing to delete them (is SRC unmounted or the wrong way round? "
+                            "use --allow-mass-delete if you are sure)" % dst_files)
+        if len(plan["delete"]) > 10 and len(plan["delete"]) * 2 > dst_files:
+            raise SyncError("this would delete %d of %d files in DST; refusing (check SRC and DST; "
+                            "use --allow-mass-delete if you are sure)" % (len(plan["delete"]), dst_files))
+
+
+def to_trash(dst, rel, stamp):
+    base = os.path.join(dst, TRASH, stamp, *rel.split("/"))
+    target, n = base, 0
+    os.makedirs(os.path.dirname(base), exist_ok=True)
+    while os.path.lexists(target):  # same second, same name: keep both
+        n += 1
+        target = "%s.%d" % (base, n)
+    os.rename(os.path.join(dst, *rel.split("/")), target)
+
+
+def put(src, dst, rel, stamp, replace):
+    """Copy one file into place. The old file (if any) goes to the trash first; the new one appears all at once."""
+    source, target = os.path.join(src, *rel.split("/")), os.path.join(dst, *rel.split("/"))
+    st = os.stat(source)
+    fd, tmp = tempfile.mkstemp(prefix=TMP, dir=os.path.dirname(target))
+    try:
+        with os.fdopen(fd, "wb") as out, open(source, "rb") as f:
+            shutil.copyfileobj(f, out, CHUNK)
+        os.chmod(tmp, 0o755 if st.st_mode & 0o111 else 0o644)
+        os.utime(tmp, ns=(st.st_atime_ns, st.st_mtime_ns))
+        if replace:
+            to_trash(dst, rel, stamp)
+        os.replace(tmp, target)
+        tmp = None
+    finally:
+        if tmp and os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def apply(src, dst, plan, stamp, delete, log):
+    failed = []
+
+    def attempt(label, rel, action):
+        try:
+            action()
+            log("%s %s" % (label, safe(rel)))
+        except (OSError, SyncError) as e:
+            failed.append("%s: %s" % (rel, getattr(e, "strerror", None) or e))
+
+    conflicts = [rel for rel, _ in plan["conflict"]] if delete else []
+    inside = lambda rel: any(rel == c or rel.startswith(c + "/") for c in conflicts)  # already settled in step 1
+    blocked = [] if delete else [rel for rel, _ in plan["conflict"]]  # without --delete these stay as they are
+    free = lambda rel: not any(rel.startswith(c + "/") for c in blocked)
+    plan = dict(plan, mkdir=[r for r in plan["mkdir"] if free(r)], copy=[r for r in plan["copy"] if free(r)],
+                update=[r for r in plan["update"] if free(r)])
+    for rel in conflicts:  # step 1: move the item that is in the way to the trash
+        attempt("trash", rel, lambda rel=rel: to_trash(dst, rel, stamp))
+    made = plan["mkdir"] + [r for r in conflicts if os.path.isdir(os.path.join(src, *r.split("/")))]
+    for rel in sorted(made, key=lambda r: r.count("/")):  # step 2: folders, parents first
+        attempt("mkdir", rel, lambda rel=rel: os.makedirs(os.path.join(dst, *rel.split("/")), exist_ok=True))
+    for rel in plan["copy"]:
+        attempt("copy ", rel, lambda rel=rel: put(src, dst, rel, stamp, False))
+    for rel in plan["update"]:
+        attempt("update", rel, lambda rel=rel: put(src, dst, rel, stamp, True))
+    for rel in conflicts:
+        if os.path.isfile(os.path.join(src, *rel.split("/"))):
+            attempt("copy ", rel, lambda rel=rel: put(src, dst, rel, stamp, False))
+    if delete:  # step 3: what SRC does not have
+        for rel in plan["delete"]:
+            if not inside(rel):
+                attempt("trash", rel, lambda rel=rel: to_trash(dst, rel, stamp))
+        for rel in plan["delete_dirs"]:
+            if not inside(rel):
+                try:
+                    os.rmdir(os.path.join(dst, *rel.split("/")))
+                    log("rmdir %s" % safe(rel))
+                except OSError:
+                    pass  # not empty (something was skipped); leave it
+    return failed
+
+
+def check_roots(src, dst):
+    a, b = os.path.realpath(src), os.path.realpath(dst)
+    if a == b or a.startswith(b + os.sep) or b.startswith(a + os.sep):
+        raise SyncError("SRC and DST must be separate folders (one is inside the other, or they are the same)")
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(
+        prog="sa-sync", description="Make DST match SRC. Without --apply it only shows the plan.",
+        epilog="Files replaced or removed in DST are moved to DST/%s/<date>/, never deleted. "
+               "Exit codes: 0 ok, 1 done but some items were skipped, 2 refused or error." % TRASH)
+    p.add_argument("src")
+    p.add_argument("dst")
+    p.add_argument("--apply", action="store_true", help="really do it")
+    p.add_argument("--delete", action="store_true", help="also remove from DST what is not in SRC (to the trash)")
+    p.add_argument("--checksum", action="store_true", help="compare contents, not size and date")
+    p.add_argument("-x", "--exclude", action="append", default=[], metavar="GLOB", help="ignore on both sides")
+    p.add_argument("--allow-mass-delete", action="store_true")
+    p.add_argument("--create-dst", action="store_true", help="make DST if it does not exist (its parent folder must)")
+    p.add_argument("--version", action="version", version="sa-sync " + VERSION)
+    a = p.parse_args(argv)
+    lock = None
+    try:
+        if not os.path.lexists(a.dst) and a.create_dst and a.apply:
+            parent = os.path.dirname(os.path.abspath(a.dst))
+            if not os.path.isdir(parent):
+                raise SyncError("cannot create DST: its parent folder %s does not exist (is the storage mounted?)" % safe(parent))
+            os.mkdir(a.dst)
+        for label, path in (("SRC", a.src), ("DST", a.dst)):
+            if not os.path.isdir(path) or os.path.islink(path):
+                hint = " (add --create-dst --apply to create it; it is not created automatically, in case a storage is not mounted)" \
+                    if label == "DST" and not os.path.lexists(path) else ""
+                raise SyncError("%s must be an existing folder: %s%s" % (label, safe(path), hint))
+        check_roots(a.src, a.dst)
+        if os.path.islink(os.path.join(a.dst, TRASH)):
+            raise SyncError("%s is a link; refusing" % TRASH)
+        plan = make_plan(a.src, a.dst, a.exclude, a.checksum, a.delete)
+        guard(plan, a.allow_mass_delete)
+        if not a.apply:
+            for label, key in (("copy  ", "copy"), ("update", "update"), ("delete", "delete")):
+                for rel in plan[key]:
+                    print("%s %s" % (label, safe(rel)))
+            for rel in plan["mkdir"]:
+                print("mkdir  %s" % safe(rel))
+            for rel, why in plan["conflict"]:
+                print("CONFLICT %s: %s%s" % (safe(rel), why, " (would be replaced; old one to trash)" if a.delete else " (skipped; use --delete)"))
+        for rel in plan["skipped"]:
+            print("skipped (link or special file): " + safe(rel), file=sys.stderr)
+        todo = sum(len(plan[k]) for k in ("copy", "update", "delete", "mkdir")) + (len(plan["conflict"]) if a.delete else 0)
+        if not todo:
+            print("nothing to do (%d file(s) already match)" % plan["same"])
+            return 1 if plan["conflict"] or plan["skipped"] else 0
+        if not a.apply:
+            print("%d change(s) planned, %d already match. Nothing changed; add --apply to do it." % (todo, plan["same"]))
+            return 0
+        lock = os.path.join(a.dst, LOCK)
+        try:
+            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
+        except FileExistsError:
+            lock = None
+            raise SyncError("another sync is running, or one stopped unexpectedly; if sure, delete %s" % os.path.join(a.dst, LOCK))
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+        failed = apply(a.src, a.dst, plan, stamp, a.delete, print)
+    except (SyncError, OSError) as e:
+        print("sa-sync: %s" % safe(e), file=sys.stderr)
+        return 2
+    finally:
+        if lock:
+            os.remove(lock)
+    for item in failed:
+        print("sa-sync: could not do: " + safe(item), file=sys.stderr)
+    print("done: %d change(s)%s" % (todo - len(failed), "; replaced or removed files are in %s/%s" % (TRASH, stamp)
+                                    if plan["update"] or plan["delete"] or (a.delete and plan["conflict"]) else ""))
+    return 1 if failed or plan["skipped"] or (plan["conflict"] and not a.delete) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

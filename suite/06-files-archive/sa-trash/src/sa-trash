@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""sa-trash: move files to a trash folder instead of deleting them."""
+import argparse, errno, json, os, secrets, shutil, sys, time
+
+VERSION = "1.0.0"
+
+
+class TrashError(Exception):
+    pass
+
+
+def shown(text):
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in text)
+
+
+def trash_dir():
+    path = os.environ.get("SA_TRASH") or os.path.join(os.path.expanduser("~"), ".sa-trash")
+    return os.path.realpath(path)
+
+
+def inside(path, parent):
+    return os.path.commonpath([path, parent]) == parent
+
+
+def resolve(arg):
+    """Absolute path of arg itself; a final symlink is not followed."""
+    stripped = arg.rstrip("/")
+    name = os.path.basename(stripped)
+    if name in ("", ".", ".."):
+        raise TrashError("refusing: %r" % arg)
+    return os.path.join(os.path.realpath(os.path.dirname(stripped) or "."), name)
+
+
+def put(arg, root):
+    path = resolve(arg)
+    if not os.path.lexists(path):
+        raise TrashError("no such file: %s" % arg)
+    home = os.path.realpath(os.path.expanduser("~"))
+    if inside(home, path) or inside(root, path) or inside(path, root):
+        raise TrashError("refusing (home or trash folder): %s" % arg)
+    os.makedirs(root, mode=0o700, exist_ok=True)
+    ident = "%d-%s" % (time.time(), secrets.token_hex(3))
+    entry = os.path.join(root, ident)
+    os.mkdir(entry, 0o700)
+    try:
+        with open(os.path.join(entry, "info.json"), "w") as f:
+            json.dump({"path": path, "time": int(time.time())}, f)
+        os.rename(path, os.path.join(entry, "data"))
+    except OSError as e:
+        shutil.rmtree(entry)
+        if e.errno == errno.EXDEV:
+            raise TrashError("%s is on another filesystem; set SA_TRASH to a folder there" % arg)
+        raise
+    return ident
+
+
+def entries(root):
+    found = []
+    if os.path.isdir(root):
+        for ident in os.listdir(root):
+            try:
+                with open(os.path.join(root, ident, "info.json")) as f:
+                    info = json.load(f)
+                if os.path.lexists(os.path.join(root, ident, "data")):
+                    found.append((int(info["time"]), ident, str(info["path"])))
+            except (OSError, ValueError, KeyError, TypeError):
+                continue  # not ours: never touch it
+    return sorted(found)
+
+
+def restore(prefix, root, to=None):
+    match = [e for e in entries(root) if prefix and e[1].startswith(prefix)]
+    if len(match) != 1:
+        raise TrashError("%s matches %d items" % (prefix, len(match)))
+    _, ident, original = match[0]
+    target = resolve(to) if to else original
+    if os.path.lexists(target):
+        raise TrashError("already exists, not overwriting: %s" % target)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    os.rename(os.path.join(root, ident, "data"), target)
+    shutil.rmtree(os.path.join(root, ident))
+    return target
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-trash", description="Delete in a way you can undo.",
+                                epilog="Trash folder: $SA_TRASH or ~/.sa-trash")
+    p.add_argument("--version", action="version", version="sa-trash " + VERSION)
+    sub = p.add_subparsers(dest="command", required=True)
+    sub.add_parser("put", help="move files or folders to trash").add_argument("paths", nargs="+")
+    sub.add_parser("list", help="show trashed items")
+    r = sub.add_parser("restore", help="bring one item back")
+    r.add_argument("id")
+    r.add_argument("--to", help="restore to this new path")
+    e = sub.add_parser("empty", help="delete trashed items permanently")
+    e.add_argument("--older", type=int, default=0, metavar="DAYS")
+    e.add_argument("--yes", action="store_true", help="really delete")
+    a = p.parse_args(argv)
+    root, failed = trash_dir(), False
+    try:
+        if a.command == "put":
+            for arg in a.paths:
+                try:
+                    print("%s  %s" % (put(arg, root), shown(arg)))
+                except (TrashError, OSError) as err:
+                    print("sa-trash: " + shown(str(err)), file=sys.stderr)
+                    failed = True
+        elif a.command == "list":
+            for when, ident, path in entries(root):
+                stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(when))
+                print("%s  %s  %s" % (ident, stamp, shown(path)))
+        elif a.command == "restore":
+            print("restored " + shown(restore(a.id, root, a.to)))
+        else:
+            if a.older < 0:
+                p.error("--older cannot be negative")
+            old = [x for x in entries(root) if x[0] <= time.time() - a.older * 86400]
+            for _, ident, path in old:
+                if a.yes:
+                    shutil.rmtree(os.path.join(root, ident))
+                print(("deleted " if a.yes else "would delete ") + shown(path))
+            if old and not a.yes:
+                print("nothing deleted; add --yes to delete permanently")
+    except (TrashError, OSError) as err:
+        print("sa-trash: " + shown(str(err)), file=sys.stderr)
+        return 2
+    return 2 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

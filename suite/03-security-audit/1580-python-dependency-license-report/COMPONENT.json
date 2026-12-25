@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1580,
+  "name": "python-dependency-license-report",
+  "language": "python",
+  "entrypoint": "python_dependency_license_report.py",
+  "description": "Summarize installed Python distribution license metadata without importing packages.",
+  "dependencies": []
+}

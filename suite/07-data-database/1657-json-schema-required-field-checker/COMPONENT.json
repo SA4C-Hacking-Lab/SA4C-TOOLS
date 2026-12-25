@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": 1657,
+  "name": "json-schema-required-field-checker",
+  "title": "JSON Schema required-field checker",
+  "description": "Check JSON data against a JSON Schema required-field and basic type constraints.",
+  "category": "defensive-development-tooling",
+  "language": "Python",
+  "entrypoint": "python -m json_schema_required_field_checker",
+  "status": "provisional",
+  "integration": "Portfolio B; validate against Portfolio A registry/schema before integration",
+  "capabilities": [
+    "Required fields",
+    "Basic JSON types",
+    "Nested object properties and array items"
+  ],
+  "limitations": "Intentionally supports required, properties, items, and basic types only; not a complete JSON Schema implementation. Use a standards-compliant validator for production contracts."
+}

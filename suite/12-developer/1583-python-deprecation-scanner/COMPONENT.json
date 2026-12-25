@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1583,
+  "name": "python-deprecation-scanner",
+  "language": "python",
+  "entrypoint": "python_deprecation_scanner.py",
+  "description": "Scan Python source using AST for selected deprecated standard-library APIs and legacy syntax.",
+  "dependencies": []
+}

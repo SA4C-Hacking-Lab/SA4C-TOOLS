@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""sa-testrun: detect the project type and run its tests."""
+import argparse, glob, importlib.util, json, os, re, shlex, signal, subprocess, sys
+
+VERSION = "1.0.0"
+
+
+def read(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read(1 << 20)
+    except OSError:
+        return ""
+
+
+def detect(root):
+    has = lambda name: os.path.exists(os.path.join(root, name))
+    found = []
+    try:
+        script = json.loads(read(os.path.join(root, "package.json")) or "{}").get("scripts", {}).get("test", "")
+    except (ValueError, AttributeError):
+        script = ""
+    if script and "no test specified" not in script:
+        found.append(("node", ["npm", "test"]))
+    if has("Cargo.toml"):
+        found.append(("rust", ["cargo", "test"]))
+    if has("go.mod"):
+        found.append(("go", ["go", "test", "./..."]))
+    if has("gradlew"):
+        found.append(("gradle", ["sh", "./gradlew", "test"]))
+    tests = glob.glob(os.path.join(root, "test_*.py")) + glob.glob(os.path.join(root, "tests", "**", "test*.py"), recursive=True)
+    if tests or has("pytest.ini"):
+        if importlib.util.find_spec("pytest"):
+            found.append(("python", [sys.executable, "-m", "pytest"]))
+        else:
+            where = ["-s", "tests"] if has("tests") else []
+            found.append(("python", [sys.executable, "-m", "unittest", "discover", *where]))
+    if re.search(r"^test\s*:(?!=)", read(os.path.join(root, "Makefile")), re.M):
+        found.append(("make", ["make", "test"]))
+    return found
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-testrun", description="Run a project's tests. This runs the project's own code.")
+    p.add_argument("--version", action="version", version="sa-testrun " + VERSION)
+    p.add_argument("folder", nargs="?", default=".")
+    p.add_argument("-n", "--dry-run", action="store_true")
+    p.add_argument("--type", help="choose one when several are found")
+    a = p.parse_args(argv)
+    found = [x for x in detect(a.folder) if a.type in (None, x[0])] if os.path.isdir(a.folder) else []
+    if not found:
+        print("sa-testrun: no tests recognised", file=sys.stderr)
+        return 2
+    kind, cmd = found[0]
+    print("[%s] %s" % (kind, " ".join(shlex.quote(c) for c in cmd)), flush=True)
+    if len(found) > 1:
+        print("also found: %s (use --type)" % ", ".join(k for k, _ in found[1:]), flush=True)
+    if a.dry_run:
+        return 0
+    try:
+        code = subprocess.call(cmd, cwd=a.folder)
+    except OSError as e:
+        print("sa-testrun: %s" % e, file=sys.stderr)
+        return 127
+    except KeyboardInterrupt:
+        return 130
+    return 128 - code if code < 0 else code
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

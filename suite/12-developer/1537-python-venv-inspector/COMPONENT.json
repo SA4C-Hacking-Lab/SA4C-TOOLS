@@ -1,0 +1,32 @@
+{
+  "package_id": 1537,
+  "name": "python-venv-inspector",
+  "stable_identifier": "org.sa4c.portfolio-b.python-venv-inspector",
+  "version": "0.1.0",
+  "category": "Programming & Development Applications",
+  "description": "Inspect a Python virtual environment for interpreter metadata, installed distributions and broken/missing interpreter paths.",
+  "license": "MIT",
+  "dependencies": [],
+  "architecture_compatibility": [
+    "any"
+  ],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "installation_metadata": {
+    "format_status": "PROVISIONAL"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m python_venv_inspector",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

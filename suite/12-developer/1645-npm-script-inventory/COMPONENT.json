@@ -1,0 +1,11 @@
+{
+  "package_id": 1645,
+  "name": "npm-script-inventory",
+  "version": "0.1.0",
+  "language": "python",
+  "runtime": "python>=3.10",
+  "dependencies": [],
+  "entrypoint": "python -m npm_script_inventory",
+  "integration_status": "PROVISIONAL",
+  "description": "Inventory npm scripts and flag shell-command patterns for review."
+}

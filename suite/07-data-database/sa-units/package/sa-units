@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""sa-units: data sizes, durations and number bases."""
+import argparse, fractions, re, signal, sys
+
+VERSION = "1.0.0"
+SIZES = {"B": 1, "KB": 10**3, "MB": 10**6, "GB": 10**9, "TB": 10**12, "KIB": 2**10, "MIB": 2**20, "GIB": 2**30, "TIB": 2**40}
+TIMES = {"d": 86400, "h": 3600, "m": 60, "s": 1}
+
+
+def size(text, unit):
+    m = re.match(r"([0-9]+(?:\.[0-9]+)?)\s*([A-Za-z]+)\Z", text)
+    if not m or m.group(2).upper() not in SIZES or unit.upper() not in SIZES:
+        raise ValueError("use e.g. 1.5GiB MB")
+    return float(fractions.Fraction(m.group(1)) * SIZES[m.group(2).upper()] / SIZES[unit.upper()])
+
+
+def duration(text):
+    if re.match(r"[0-9]+\Z", text):
+        n, out = int(text), []
+        for unit, seconds in TIMES.items():
+            count, n = divmod(n, seconds)
+            if count:
+                out.append("%d%s" % (count, unit))
+        return "".join(out) or "0s"
+    if not re.match(r"(?:[0-9]+[dhms])+\Z", text):
+        raise ValueError("use seconds or e.g. 1h30m")
+    return str(sum(int(n) * TIMES[u] for n, u in re.findall(r"([0-9]+)([dhms])", text)))
+
+
+def bases(text):
+    n = int(text, 0)
+    return "dec %d\nhex %s\noct %s\nbin %s" % (n, hex(n), oct(n), bin(n))
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-units", description="Examples: size 1GiB MB | time 5400 | time 1h30m | base 0xff")
+    p.add_argument("--version", action="version", version="sa-units " + VERSION)
+    p.add_argument("kind", choices=["size", "time", "base"])
+    p.add_argument("value")
+    p.add_argument("unit", nargs="?")
+    a = p.parse_args(argv)
+    try:
+        if a.kind == "size":
+            if not a.unit:
+                p.error("give the target unit")
+            print("%.10g %s" % (size(a.value, a.unit), a.unit))
+        else:
+            print(duration(a.value) if a.kind == "time" else bases(a.value))
+        return 0
+    except (ValueError, OverflowError) as e:
+        print("sa-units: %s" % e, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""sa-quota: warn when a folder grows past its limit."""
+import argparse, os, re, signal, stat, sys
+
+VERSION = "1.0.0"
+
+
+def parse_size(text):
+    m = re.match(r"([0-9]+(?:\.[0-9]+)?)([KMG]?)B?\Z", text.upper())
+    if not m:
+        raise ValueError("bad size: %s (use 500M, 2G)" % text)
+    return int(float(m.group(1)) * 1024 ** " KMG".index(m.group(2) or " "))
+
+
+def used(root):
+    total, seen = 0, set()
+    for base, _, files in os.walk(root):
+        for f in files:
+            try:
+                st = os.lstat(os.path.join(base, f))
+            except OSError:
+                continue
+            if stat.S_ISREG(st.st_mode) and (st.st_dev, st.st_ino) not in seen:
+                seen.add((st.st_dev, st.st_ino))
+                total += st.st_size
+    return total
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-quota", description="FOLDER=LIMIT pairs. Exit 1 if any is over. Nothing is blocked or deleted.")
+    p.add_argument("--version", action="version", version="sa-quota " + VERSION)
+    p.add_argument("rules", nargs="+", metavar="FOLDER=LIMIT")
+    p.add_argument("-w", "--warn", type=int, default=80, help="warn percent")
+    a = p.parse_args(argv)
+    if not 1 <= a.warn <= 100:
+        p.error("warn 1-100")
+    code = 0
+    for rule in a.rules:
+        try:
+            folder, eq, limit = rule.rpartition("=")
+            if not eq or not os.path.isdir(folder):
+                raise ValueError("not a FOLDER=LIMIT rule: %s" % rule)
+            cap = parse_size(limit)
+            if cap < 1:
+                raise ValueError("limit must be above 0")
+            size = used(folder)
+            pct = 100 * size / cap
+            state = "OVER" if size > cap else "warn" if pct >= a.warn else "ok"
+            print("%-4s %5.1f%%  %.1f/%.1f MB  %s" % (state, pct, size / (1 << 20), cap / (1 << 20), folder))
+            code = max(code, 1 if state == "OVER" else 0)
+        except ValueError as e:
+            print("sa-quota: %s" % e, file=sys.stderr)
+            code = 2
+    return code
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

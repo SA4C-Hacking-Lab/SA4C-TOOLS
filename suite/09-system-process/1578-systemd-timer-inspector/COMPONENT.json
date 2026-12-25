@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1578,
+  "name": "systemd-timer-inspector",
+  "language": "python",
+  "entrypoint": "systemd_timer_inspector.py",
+  "description": "Inspect systemd timer unit text for schedule and matching service references.",
+  "dependencies": []
+}

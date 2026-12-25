@@ -1,0 +1,1 @@
+"""sqlite-integrity-inspector package."""

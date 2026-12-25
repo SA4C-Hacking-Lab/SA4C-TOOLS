@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1595,
+  "name": "git-submodule-auditor",
+  "language": "python",
+  "entrypoint": "git_submodule_auditor.py",
+  "description": "Audit .gitmodules for missing URLs and duplicate paths.",
+  "dependencies": []
+}

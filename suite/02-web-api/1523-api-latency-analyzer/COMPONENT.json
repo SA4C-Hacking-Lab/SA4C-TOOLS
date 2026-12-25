@@ -1,0 +1,32 @@
+{
+  "package_id": 1523,
+  "name": "api-latency-analyzer",
+  "stable_identifier": "org.sa4c.portfolio-b.api-latency-analyzer",
+  "version": "0.1.0",
+  "category": "Web Development & API Engineering",
+  "description": "Calculate request-latency percentiles and error rate from a CSV containing duration_ms and status columns.",
+  "license": "MIT",
+  "dependencies": [],
+  "architecture_compatibility": [
+    "any"
+  ],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "installation_metadata": {
+    "format_status": "PROVISIONAL"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m api_latency_analyzer",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

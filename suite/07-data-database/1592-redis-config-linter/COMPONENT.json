@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1592,
+  "name": "redis-config-linter",
+  "language": "python",
+  "entrypoint": "redis_config_linter.py",
+  "description": "Lint Redis configuration for high-risk network exposure settings.",
+  "dependencies": []
+}

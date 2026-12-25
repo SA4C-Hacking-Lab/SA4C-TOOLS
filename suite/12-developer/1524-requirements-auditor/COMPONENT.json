@@ -1,0 +1,32 @@
+{
+  "package_id": 1524,
+  "name": "requirements-auditor",
+  "stable_identifier": "org.sa4c.portfolio-b.requirements-auditor",
+  "version": "0.1.0",
+  "category": "Programming Language & Development Tools",
+  "description": "Audit Python requirements files for unpinned versions, duplicate package names, and direct URL/VCS references.",
+  "license": "MIT",
+  "dependencies": [],
+  "architecture_compatibility": [
+    "any"
+  ],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "installation_metadata": {
+    "format_status": "PROVISIONAL"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m requirements_auditor",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

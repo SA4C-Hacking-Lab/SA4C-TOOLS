@@ -1,0 +1,25 @@
+{
+  "package_id": 1640,
+  "name": "python-public-api-inventory",
+  "stable_identifier": "org.sa4c.portfolio-b.python-public-api-inventory",
+  "version": "0.1.0",
+  "category": "Programming, Data Engineering & DevOps Tools",
+  "description": "Inventory public classes and functions from Python source using AST.",
+  "license": "MIT",
+  "dependencies": [],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "architecture_compatibility": [
+    "any"
+  ],
+  "installation_metadata": {
+    "format_status": "PROVISIONAL",
+    "manager": "Portfolio A manager contract pending"
+  },
+  "execution_entry_point": "python -m python_public_api_inventory",
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

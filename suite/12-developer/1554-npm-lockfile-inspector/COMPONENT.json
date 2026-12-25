@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": 1554,
+  "name": "npm-lockfile-inspector",
+  "version": "0.1.0",
+  "category": "Web & API Engineering",
+  "entrypoint": "npm_lockfile_inspector:main",
+  "runtime": "python>=3.11",
+  "dependencies": []
+}

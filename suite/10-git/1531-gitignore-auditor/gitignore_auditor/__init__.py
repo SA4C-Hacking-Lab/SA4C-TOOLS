@@ -1,0 +1,1 @@
+"""gitignore_auditor package."""

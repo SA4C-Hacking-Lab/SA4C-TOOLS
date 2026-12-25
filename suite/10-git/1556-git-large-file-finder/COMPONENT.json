@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": 1556,
+  "name": "git-large-file-finder",
+  "version": "0.1.0",
+  "category": "Development Productivity",
+  "entrypoint": "git_large_file_finder:main",
+  "runtime": "python>=3.11",
+  "dependencies": []
+}

@@ -1,0 +1,1 @@
+{"id":"T026","name":"sa-pkg-why","version":"1.0.0","package":"sa-pkg-why","arch":"all","depends":["python","apt","dpkg"],"license":"Apache-2.0","third_party":[],"status":"complete-host-tested","device_tested":false}

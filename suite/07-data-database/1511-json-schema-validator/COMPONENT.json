@@ -1,0 +1,32 @@
+{
+  "package_id": 1511,
+  "name": "json-schema-validator",
+  "stable_identifier": "org.sa4c.portfolio-b.json-schema-validator",
+  "version": "0.1.0",
+  "category": "Web Development & API Engineering",
+  "description": "Validate JSON data against a practical JSON Schema subset (types, required properties, properties, items, enum, and numeric/string bounds).",
+  "license": "MIT",
+  "dependencies": [],
+  "architecture_compatibility": [
+    "any"
+  ],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "installation_metadata": {
+    "format_status": "PROVISIONAL"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m json_schema_validator",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

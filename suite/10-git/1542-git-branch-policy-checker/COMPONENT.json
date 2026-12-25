@@ -1,0 +1,32 @@
+{
+  "package_id": 1542,
+  "name": "git-branch-policy-checker",
+  "stable_identifier": "org.sa4c.portfolio-b.git-branch-policy-checker",
+  "version": "0.1.0",
+  "category": "Development & Productivity Applications",
+  "description": "Inspect local Git branch names against configurable naming rules without changing repository state.",
+  "license": "MIT",
+  "dependencies": [],
+  "architecture_compatibility": [
+    "any"
+  ],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "installation_metadata": {
+    "format_status": "PROVISIONAL"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m git_branch_policy_checker",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

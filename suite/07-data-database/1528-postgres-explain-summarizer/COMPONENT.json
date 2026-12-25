@@ -1,0 +1,32 @@
+{
+  "package_id": 1528,
+  "name": "postgres-explain-summarizer",
+  "stable_identifier": "org.sa4c.portfolio-b.postgres-explain-summarizer",
+  "version": "0.1.0",
+  "category": "Database & Data Engineering Applications",
+  "description": "Summarize PostgreSQL EXPLAIN FORMAT JSON plans by node type, estimated rows, and sequential-scan occurrences without executing SQL.",
+  "license": "MIT",
+  "dependencies": [],
+  "architecture_compatibility": [
+    "any"
+  ],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "installation_metadata": {
+    "format_status": "PROVISIONAL"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m postgres_explain_summarizer",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

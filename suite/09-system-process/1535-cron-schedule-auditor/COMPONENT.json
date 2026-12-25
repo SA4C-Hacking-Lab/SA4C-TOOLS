@@ -1,0 +1,32 @@
+{
+  "package_id": 1535,
+  "name": "cron-schedule-auditor",
+  "stable_identifier": "org.sa4c.portfolio-b.cron-schedule-auditor",
+  "version": "0.1.0",
+  "category": "Cloud & DevOps Applications",
+  "description": "Audit five-field cron expressions for field ranges, suspicious step values and high-frequency schedules without executing jobs.",
+  "license": "MIT",
+  "dependencies": [],
+  "architecture_compatibility": [
+    "any"
+  ],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "installation_metadata": {
+    "format_status": "PROVISIONAL"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m cron_schedule_auditor",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

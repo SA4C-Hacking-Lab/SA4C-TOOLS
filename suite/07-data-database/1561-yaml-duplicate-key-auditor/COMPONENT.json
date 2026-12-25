@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": 1561,
+  "name": "yaml-duplicate-key-auditor",
+  "version": "0.1.0",
+  "category": "Programming Language & Development Tools",
+  "entrypoint": "yaml_duplicate_key_auditor:main",
+  "runtime": "python>=3.11",
+  "dependencies": []
+}

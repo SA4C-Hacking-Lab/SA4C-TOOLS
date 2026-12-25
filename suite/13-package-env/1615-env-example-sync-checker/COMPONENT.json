@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1615,
+  "name": "env-example-sync-checker",
+  "language": "python",
+  "entrypoint": "env_example_sync_checker.py",
+  "description": "Compare variable names in an environment file and its example template without printing values.",
+  "dependencies": []
+}

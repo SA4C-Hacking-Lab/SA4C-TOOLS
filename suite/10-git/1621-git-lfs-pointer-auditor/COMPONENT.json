@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1621,
+  "name": "git-lfs-pointer-auditor",
+  "language": "python",
+  "entrypoint": "python git_lfs_pointer_auditor.py",
+  "description": "Inspect Git LFS pointer files and report malformed or oversized pointer metadata.",
+  "dependencies": []
+}

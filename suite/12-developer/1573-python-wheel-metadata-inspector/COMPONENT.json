@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1573,
+  "name": "python-wheel-metadata-inspector",
+  "language": "python",
+  "entrypoint": "python_wheel_metadata_inspector.py",
+  "description": "Inspect wheel archive metadata without installing or executing package code.",
+  "dependencies": []
+}

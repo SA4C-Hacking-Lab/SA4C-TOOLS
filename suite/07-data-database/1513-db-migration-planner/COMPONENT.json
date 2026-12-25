@@ -1,0 +1,32 @@
+{
+  "package_id": 1513,
+  "name": "db-migration-planner",
+  "stable_identifier": "org.sa4c.portfolio-b.db-migration-planner",
+  "version": "0.1.0",
+  "category": "Database & Data Engineering Applications",
+  "description": "Compare two normalized JSON table definitions and produce a human-reviewable migration plan for added/removed tables and columns.",
+  "license": "MIT",
+  "dependencies": [],
+  "architecture_compatibility": [
+    "any"
+  ],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "installation_metadata": {
+    "format_status": "PROVISIONAL"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m db_migration_planner",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

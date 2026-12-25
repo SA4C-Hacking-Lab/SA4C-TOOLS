@@ -1,0 +1,255 @@
+#!/usr/bin/env python3
+"""sa-toml: check TOML, convert it to and from JSON, read one value. Needs Python 3.11 or newer."""
+import argparse, datetime, json, re, signal, sys
+
+try:
+    import tomllib
+except ImportError:  # Python older than 3.11
+    tomllib = None
+
+VERSION = "1.0.0"
+MAX_BYTES = 10 << 20
+BARE = re.compile(r"[A-Za-z0-9_-]+\Z")  # \Z, not $: "$" would also accept a trailing newline
+
+
+class TomlError(Exception):
+    pass
+
+
+def safe(text):
+    return "".join(c if c.isprintable() or c in "\n\t" else "?" for c in str(text))
+
+
+def read(path):
+    if path == "-":
+        data = sys.stdin.buffer.read(MAX_BYTES + 1)
+    else:
+        with open(path, "rb") as f:
+            data = f.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise TomlError("file is larger than 10 MB")
+    return data
+
+
+def load_toml(data):
+    if tomllib is None:
+        raise TomlError("this tool needs Python 3.11 or newer (for TOML)")
+    try:
+        return tomllib.loads(data.decode("utf-8-sig"))
+    except UnicodeDecodeError:
+        raise TomlError("not valid UTF-8")
+    except tomllib.TOMLDecodeError as e:
+        raise TomlError("invalid TOML: %s" % e)
+    except RecursionError:
+        raise TomlError("document is nested too deeply")
+
+
+def to_jsonable(value, path="root"):
+    if isinstance(value, dict):
+        return {k: to_jsonable(v, "%s.%s" % (path, k)) for k, v in value.items()}
+    if isinstance(value, list):
+        return [to_jsonable(v, "%s[%d]" % (path, i)) for i, v in enumerate(value)]
+    if isinstance(value, (datetime.datetime, datetime.date, datetime.time)):
+        return value.isoformat()
+    if isinstance(value, float) and (value != value or value in (float("inf"), float("-inf"))):
+        raise TomlError("%s is nan or inf, which JSON cannot hold" % path)
+    return value
+
+
+def key_text(k):
+    return k if BARE.match(k) else quote(k)
+
+
+def quote(s):
+    out = ['"']
+    for ch in s:
+        o = ord(ch)
+        if ch == '"':
+            out.append('\\"')
+        elif ch == "\\":
+            out.append("\\\\")
+        elif ch in "\n\r\t\b\f":
+            out.append({"\n": "\\n", "\r": "\\r", "\t": "\\t", "\b": "\\b", "\f": "\\f"}[ch])
+        elif o < 0x20 or o == 0x7F:
+            out.append("\\u%04x" % o)
+        elif 0xD800 <= o <= 0xDFFF:
+            raise TomlError("text contains a lone surrogate character, which TOML cannot hold")
+        else:
+            out.append(ch)
+    out.append('"')
+    return "".join(out)
+
+
+def inline(v):
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, float):
+        return repr(v)
+    if isinstance(v, str):
+        return quote(v)
+    if isinstance(v, list):
+        return "[" + ", ".join(inline(x) for x in v) + "]"
+    if isinstance(v, dict):
+        return "{" + ", ".join("%s = %s" % (key_text(k), inline(x)) for k, x in v.items()) + "}"
+    raise TomlError("cannot write a value of type %s" % type(v).__name__)
+
+
+def array_of_tables(v):
+    return isinstance(v, list) and bool(v) and all(isinstance(x, dict) for x in v)
+
+
+def emit(path, table, out):
+    simple = [(k, v) for k, v in table.items() if not isinstance(v, dict) and not array_of_tables(v)]
+    for k, v in simple:
+        out.append("%s = %s" % (key_text(k), inline(v)))
+    for k, v in table.items():
+        if isinstance(v, dict):
+            head = ".".join(key_text(p) for p in path + [k])
+            out.append("")
+            out.append("[%s]" % head)
+            emit(path + [k], v, out)
+        elif array_of_tables(v):
+            head = ".".join(key_text(p) for p in path + [k])
+            for item in v:
+                out.append("")
+                out.append("[[%s]]" % head)
+                emit(path + [k], item, out)
+
+
+def dump_toml(data):
+    out = []
+    emit([], data, out)
+    text = "\n".join(out).lstrip("\n") + "\n"
+    again = load_toml(text.encode("utf-8"))
+    if again != data:  # the writer must never silently change anything
+        raise TomlError("internal check failed: the TOML written would not read back the same; nothing printed")
+    return text
+
+
+def check_json(value, path="root"):
+    if value is None:
+        raise TomlError("%s is null, and TOML has no null; remove it or use another value" % path)
+    if isinstance(value, dict):
+        for k, v in value.items():
+            check_json(v, "%s.%s" % (path, k))
+    elif isinstance(value, list):
+        for i, v in enumerate(value):
+            check_json(v, "%s[%d]" % (path, i))
+
+
+def load_json(data):
+    def pairs(items):
+        seen = {}
+        for k, v in items:
+            if k in seen:
+                raise TomlError("JSON has the key %r twice" % k)
+            seen[k] = v
+        return seen
+
+    def constant(name):
+        raise TomlError("JSON value %s is not allowed (TOML needs plain numbers here)" % name)
+
+    try:
+        value = json.loads(data.decode("utf-8-sig"), object_pairs_hook=pairs, parse_constant=constant)
+    except UnicodeDecodeError:
+        raise TomlError("not valid UTF-8")
+    except (ValueError, RecursionError) as e:
+        raise TomlError("invalid JSON: %s" % e)
+    if not isinstance(value, dict):
+        raise TomlError("the top level of the JSON must be an object { ... }")
+    check_json(value)
+    return value
+
+
+def split_path(text):
+    parts, buf, quoted = [], "", False
+    for ch in text:
+        if ch == '"':
+            quoted = not quoted
+        elif ch == "." and not quoted:
+            parts.append(buf)
+            buf = ""
+        else:
+            buf += ch
+    if quoted:
+        raise TomlError("unclosed quote in the key path")
+    parts.append(buf)
+    return parts
+
+
+def lookup(data, path):
+    node = data
+    for part in split_path(path):
+        if isinstance(node, dict) and part in node:
+            node = node[part]
+        elif isinstance(node, list) and part.isdigit() and int(part) < len(node):
+            node = node[int(part)]
+        else:
+            return False, None
+    return True, node
+
+
+def count(value):
+    tables = keys = 0
+    if isinstance(value, dict):
+        tables += 1
+        for v in value.values():
+            keys += 1
+            t, k = count(v)
+            tables, keys = tables + t, keys + k
+    elif isinstance(value, list):
+        for v in value:
+            t, k = count(v)
+            tables, keys = tables + t, keys + k
+    return tables, keys
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(
+        prog="sa-toml", description="Check TOML, convert to or from JSON, read one value.",
+        epilog="Exit codes: 0 ok, 1 invalid input or value not found, 2 file or usage error. Files are never changed.")
+    p.add_argument("--version", action="version", version="sa-toml " + VERSION)
+    sub = p.add_subparsers(dest="command", required=True)
+    sub.add_parser("check", help="is it valid TOML?").add_argument("file")
+    sub.add_parser("to-json", help="print as JSON (dates become text)").add_argument("file")
+    sub.add_parser("from-json", help="print JSON as TOML").add_argument("file")
+    g = sub.add_parser("get", help="print one value, e.g. server.ports.0")
+    g.add_argument("file")
+    g.add_argument("path")
+    a = p.parse_args(argv)
+    try:
+        data = read(a.file)
+        if a.command == "from-json":
+            sys.stdout.buffer.write(dump_toml(load_json(data)).encode("utf-8"))
+            return 0
+        doc = load_toml(data)
+        if a.command == "check":
+            tables, keys = count(doc)
+            print("OK: valid TOML (%d keys, %d tables)" % (keys, tables))
+        elif a.command == "to-json":
+            print(json.dumps(to_jsonable(doc), ensure_ascii=False, indent=2))
+        else:
+            found, value = lookup(doc, a.path)
+            if not found:
+                print("sa-toml: not found: %s" % safe(a.path), file=sys.stderr)
+                return 1
+            value = to_jsonable(value, a.path)
+            print(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False))
+        return 0
+    except TomlError as e:
+        print("sa-toml: %s" % safe(e), file=sys.stderr)
+        return 1
+    except RecursionError:
+        print("sa-toml: the data is nested too deeply", file=sys.stderr)
+        return 1
+    except OSError as e:
+        print("sa-toml: %s" % safe(e), file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)  # "| head" closes the pipe early: end quietly, no error text
+    sys.exit(main())

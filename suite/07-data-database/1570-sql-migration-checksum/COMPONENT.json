@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": 1570,
+  "name": "sql-migration-checksum",
+  "version": "0.1.0",
+  "category": "Database & Data Engineering Applications",
+  "entrypoint": "sql_migration_checksum:main",
+  "runtime": "python>=3.11",
+  "dependencies": []
+}

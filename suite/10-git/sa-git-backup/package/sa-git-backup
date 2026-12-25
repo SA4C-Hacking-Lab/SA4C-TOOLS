@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""sa-git-backup: one-file backup of a repository's refs and history."""
+import argparse, os, signal, subprocess, sys, tempfile
+
+VERSION = "1.0.0"
+
+
+def git(*args):
+    r = subprocess.run(["git", *args], capture_output=True, text=True, errors="replace")
+    if r.returncode:
+        raise RuntimeError(r.stderr.strip() or "git failed")
+    return r.stdout
+
+
+def verify(bundle):
+    """Restore into a temporary folder and check it; returns the number of refs."""
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = os.path.join(tmp, "r.git")
+        git("clone", "--quiet", "--mirror", "--", os.path.abspath(bundle), copy)
+        git("-C", copy, "fsck", "--full")
+        return len(git("-C", copy, "for-each-ref").splitlines())
+
+
+def backup(repo, bundle):
+    if os.path.lexists(bundle):
+        raise RuntimeError("already exists: %s" % bundle)
+    try:
+        git("-C", repo, "bundle", "create", os.path.abspath(bundle), "--all")
+        return verify(bundle)
+    except BaseException:
+        if os.path.exists(bundle):
+            os.unlink(bundle)
+        raise
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-git-backup", description="Uncommitted and untracked files are NOT included.")
+    p.add_argument("--version", action="version", version="sa-git-backup " + VERSION)
+    sub = p.add_subparsers(dest="action", required=True)
+    b = sub.add_parser("backup")
+    b.add_argument("repo")
+    b.add_argument("bundle")
+    sub.add_parser("verify").add_argument("bundle")
+    a = p.parse_args(argv)
+    try:
+        if a.action == "backup":
+            refs = backup(a.repo, a.bundle)
+            if git("-C", a.repo, "status", "--porcelain").strip():
+                print("sa-git-backup: note: uncommitted changes are not in the backup", file=sys.stderr)
+        else:
+            refs = verify(a.bundle)
+        print("OK: %d ref(s) restorable" % refs)
+        return 0
+    except (RuntimeError, OSError) as e:
+        print("sa-git-backup: %s" % e, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

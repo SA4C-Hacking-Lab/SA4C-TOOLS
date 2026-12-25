@@ -1,0 +1,13 @@
+# Integration Contract — git-change-risk
+
+**Status: PROVISIONAL.** Portfolio A's production SDK, package format, and command registry have not been provided for verification.
+
+- Package ID: 1521
+- Stable identifier: `org.sa4c.portfolio-b.git-change-risk`
+- Version: 0.1.0
+- Proposed entry point: `python -m git_change_risk`
+- Runtime: Python >=3.10
+- Third-party dependencies: none
+- Production registration: pending Portfolio A's actual integration contract.
+
+Before production integration, map the entry point to the real SA4C package format and command engine, validate runtime permissions, and run integration tests against the supplied SDK. No integration PASS is claimed.

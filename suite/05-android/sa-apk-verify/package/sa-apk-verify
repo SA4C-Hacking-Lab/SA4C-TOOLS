@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""sa-apk-verify: checksum and signature of an APK."""
+import argparse, hashlib, hmac, shutil, signal, subprocess, sys, zipfile
+
+VERSION = "1.0.0"
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-apk-verify", description="Signature is verified only with apksigner.",
+                                epilog="Exit: 0 verified, 1 mismatch or bad signature, 2 cannot read, 3 signature NOT verified.")
+    p.add_argument("--version", action="version", version="sa-apk-verify " + VERSION)
+    p.add_argument("apk")
+    p.add_argument("--sha256", help="expected checksum")
+    a = p.parse_args(argv)
+    try:
+        with zipfile.ZipFile(a.apk) as z:
+            names = z.namelist()
+            if "AndroidManifest.xml" not in names:
+                raise ValueError("not an APK (no AndroidManifest.xml)")
+        digest = sha256(a.apk)
+    except (OSError, ValueError, zipfile.BadZipFile) as e:
+        print("sa-apk-verify: %s" % e, file=sys.stderr)
+        return 2
+    print("sha256  %s" % digest)
+    if a.sha256:
+        if not hmac.compare_digest(digest.encode(), a.sha256.strip().lower().encode()):
+            print("checksum: MISMATCH")
+            return 1
+        print("checksum: match")
+    tool = shutil.which("apksigner")
+    if not tool:
+        v1 = any(n.startswith("META-INF/") and n.endswith((".RSA", ".DSA", ".EC")) for n in names)
+        print("v1 signature files: %s" % ("present" if v1 else "none"))
+        print("signature: NOT VERIFIED (apksigner is not installed)")
+        return 3
+    r = subprocess.run([tool, "verify", "--print-certs", a.apk], capture_output=True, text=True, errors="replace")
+    print((r.stdout + r.stderr).strip())
+    print("signature: %s" % ("verified" if r.returncode == 0 else "FAILED"))
+    return 0 if r.returncode == 0 else 1
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""sa-sqlite: look into a SQLite database without changing it."""
+import argparse, csv, io, json, os, pathlib, sqlite3, sys, time
+
+VERSION = "1.0.0"
+# SQLite action codes a reading query needs: SELECT, READ, FUNCTION, RECURSIVE.
+ALLOWED = {21, 20, 31, 33}
+
+
+class UsageError(Exception):
+    pass
+
+
+def authorize(action, *_):
+    return sqlite3.SQLITE_OK if action in ALLOWED else sqlite3.SQLITE_DENY
+
+
+def connect(path, timeout):
+    if not os.path.isfile(path):
+        raise UsageError("no such database file: %s" % path)
+    uri = pathlib.Path(os.path.abspath(path)).as_uri() + "?mode=ro"
+    db = sqlite3.connect(uri, uri=True, timeout=5)
+    db.text_factory = lambda raw: raw.decode("utf-8", "replace")
+    db.set_authorizer(authorize)
+    deadline = time.monotonic() + timeout
+    db.set_progress_handler(lambda: time.monotonic() > deadline, 1000)
+    return db
+
+
+def quote(name):
+    return '"%s"' % name.replace('"', '""')
+
+
+def names(db):
+    sql = "SELECT name, type FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY name"
+    return db.execute(sql).fetchall()
+
+
+def run(db, sql, limit):
+    cursor = db.execute(sql)
+    if cursor.description is None:
+        raise UsageError("only statements that return rows are allowed")
+    header = [d[0] for d in cursor.description]
+    rows = cursor.fetchmany(limit + 1) if limit else cursor.fetchall()
+    more = bool(limit) and len(rows) > limit
+    return header, [["x'%s'" % v.hex() if isinstance(v, bytes) else v for v in r]
+                    for r in (rows[:limit] if limit else rows)], more
+
+
+def render(header, rows, fmt):
+    if fmt == "json":
+        if len(set(header)) != len(header):
+            raise UsageError("JSON needs different column names; use AS in the query")
+        return json.dumps([dict(zip(header, r)) for r in rows], ensure_ascii=False, indent=1) + "\n"
+    if fmt == "csv":
+        out = io.StringIO()
+        writer = csv.writer(out, lineterminator="\n")
+        writer.writerow(header)
+        writer.writerows(rows)
+        return out.getvalue()
+    table = [header] + [["NULL" if v is None else str(v) for v in r] for r in rows]
+    table = [[safe(c).replace("\n", "\\n").replace("\t", " ")[:60] for c in r] for r in table]
+    widths = [max(len(r[i]) for r in table) for i in range(len(header))]
+    return "".join(" | ".join(c.ljust(w) for c, w in zip(r, widths)).rstrip() + "\n" for r in table)
+
+
+def safe(text):
+    return "".join(c if c.isprintable() or c in "\n\t" else repr(c)[1:-1] for c in text)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(
+        prog="sa-sqlite", description="Read a SQLite database. The database is opened read-only.",
+        epilog="Commands: tables | schema [TABLE] | show TABLE | query 'SELECT ...'")
+    p.add_argument("database")
+    p.add_argument("command", choices=("tables", "schema", "show", "query"))
+    p.add_argument("argument", nargs="?")
+    p.add_argument("-f", "--format", choices=("table", "csv", "json"), default="table")
+    p.add_argument("-n", "--limit", type=int, help="maximum rows (default 50 on screen, all for csv/json)")
+    p.add_argument("-o", "--output", help="write to a new file")
+    p.add_argument("--timeout", type=float, default=30.0, help="stop a query after this many seconds")
+    p.add_argument("--version", action="version", version="sa-sqlite " + VERSION)
+    a = p.parse_args(argv)
+    if a.command in ("show", "query") and not a.argument:
+        p.error("%s needs an argument" % a.command)
+    if a.limit is not None and a.limit < 0:
+        p.error("--limit cannot be negative")
+    limit = a.limit if a.limit is not None else (50 if a.format == "table" and not a.output else 0)
+    db = None
+    try:
+        db = connect(a.database, a.timeout)
+        more = False
+        if a.command == "tables":
+            text = render(["name", "type"], names(db), a.format)
+        elif a.command == "schema":
+            rows = db.execute("SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY tbl_name, type DESC")
+            found = [s for n, s in rows if not a.argument or n == a.argument]
+            if a.argument and not found:
+                raise UsageError("no such table: %s" % a.argument)
+            text = "".join(s + ";\n" for s in found)
+            if not a.output and sys.stdout.isatty():
+                text = safe(text)
+        else:
+            if a.command == "show":
+                if a.argument not in [n for n, _ in names(db)]:
+                    raise UsageError("no such table: %s" % a.argument)
+                sql = "SELECT * FROM " + quote(a.argument)
+            else:
+                sql = a.argument
+            header, rows, more = run(db, sql, limit)
+            text = render(header, rows, a.format)
+        if a.output:
+            with open(a.output, "x", encoding="utf-8", newline="") as f:
+                f.write(text)
+        else:
+            sys.stdout.write(text)
+        if more:
+            print("sa-sqlite: showing first %d rows; use -n 0 for all" % limit, file=sys.stderr)
+    except (UsageError, OSError, sqlite3.Error, sqlite3.Warning, ValueError) as e:
+        print("sa-sqlite: %s" % safe(str(e)), file=sys.stderr)
+        return 2
+    finally:
+        if db is not None:
+            db.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

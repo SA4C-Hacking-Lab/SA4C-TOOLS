@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1588,
+  "name": "oci-image-reference-linter",
+  "language": "python",
+  "entrypoint": "oci_image_reference_linter.py",
+  "description": "Check OCI/Docker image references for common syntax and tagging pitfalls.",
+  "dependencies": []
+}

@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""sa-crashsum: group similar stack traces."""
+import argparse, collections, re, signal, sys
+
+VERSION = "1.0.0"
+JAVA = re.compile(r"([\w$]+(?:\.[\w$]+)+(?:Exception|Error|Throwable))\b")
+FRAME = re.compile(r"\bat ([\w$.<>]+)\(")
+
+
+def traces(lines):
+    """Yield (error type, frames nearest the failure) for Java and Python traces."""
+    java = python = None
+    for line in lines:
+        line = line.rstrip("\r\n")
+        if python is not None:
+            m = re.match(r'\s+File "([^"]+)", line \d+, in (\S+)', line)
+            if m:
+                python.append("%s:%s" % (m.group(1).rsplit("/", 1)[-1], m.group(2)))
+                continue
+            if line[:1] in (" ", "\t"):
+                continue
+            if line:
+                yield line.split(":")[0], tuple(python[::-1][:3])
+                python = None
+            continue
+        if "Traceback (most recent call last):" in line:
+            if java and java[1]:
+                yield java[0], tuple(java[1][:3])
+            java, python = None, []
+            continue
+        f = FRAME.search(line)
+        if f and java:
+            java[1].append(f.group(1))
+            continue
+        m = JAVA.search(line)
+        if m:
+            if java and java[1]:
+                yield java[0], tuple(java[1][:3])
+            java = (m.group(1), [])
+    if java and java[1]:
+        yield java[0], tuple(java[1][:3])
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-crashsum", description="Summarise logcat or Python logs.")
+    p.add_argument("--version", action="version", version="sa-crashsum " + VERSION)
+    p.add_argument("file", nargs="?", default="-")
+    p.add_argument("-n", "--number", type=int, default=10)
+    a = p.parse_args(argv)
+    if a.number < 1:
+        p.error("number must be at least 1")
+    try:
+        if a.file == "-":
+            found = collections.Counter(traces(l.decode("utf-8", "replace") for l in sys.stdin.buffer))
+        else:
+            with open(a.file, encoding="utf-8", errors="replace") as f:
+                found = collections.Counter(traces(f))
+    except OSError as e:
+        print("sa-crashsum: %s" % e, file=sys.stderr)
+        return 2
+    for (kind, frames), count in found.most_common(a.number):
+        print("%dx %s" % (count, "".join(c for c in kind if c.isprintable())))
+        for frame in frames:
+            print("    at %s" % "".join(c for c in frame if c.isprintable()))
+    print("%d crash(es), %d kind(s)" % (sum(found.values()), len(found)))
+    return 0
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

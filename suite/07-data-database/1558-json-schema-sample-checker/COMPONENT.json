@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": 1558,
+  "name": "json-schema-sample-checker",
+  "version": "0.1.0",
+  "category": "Web & API Engineering",
+  "entrypoint": "json_schema_sample_checker:main",
+  "runtime": "python>=3.11",
+  "dependencies": []
+}

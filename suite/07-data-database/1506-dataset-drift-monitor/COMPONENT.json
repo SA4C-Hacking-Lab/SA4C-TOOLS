@@ -1,0 +1,33 @@
+{
+  "package_id": 1506,
+  "name": "dataset-drift-monitor",
+  "stable_identifier": "org.sa4c.portfolio-b.dataset-drift-monitor",
+  "version": "0.1.0",
+  "category": "AI, Machine Learning & AI Productivity",
+  "description": "Compare two CSV snapshots and flag shifts in numeric means and categorical value proportions.",
+  "license": "MIT",
+  "dependencies": [],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "architecture_compatibility": [
+    "any"
+  ],
+  "installation_metadata": {
+    "format_status": "PROVISIONAL",
+    "manager": "Portfolio A manager contract pending"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m dataset_drift_monitor",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "package_id": 1521,
+  "name": "git-change-risk",
+  "stable_identifier": "org.sa4c.portfolio-b.git-change-risk",
+  "version": "0.1.0",
+  "category": "Programming Language & Development Tools",
+  "description": "Summarize a Git diff text export by changed-file count, additions, deletions, and risky file-path signals without invoking Git.",
+  "license": "MIT",
+  "dependencies": [],
+  "architecture_compatibility": [
+    "any"
+  ],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "installation_metadata": {
+    "format_status": "PROVISIONAL"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m git_change_risk",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

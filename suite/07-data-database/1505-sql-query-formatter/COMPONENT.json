@@ -1,0 +1,33 @@
+{
+  "package_id": 1505,
+  "name": "sql-query-formatter",
+  "stable_identifier": "org.sa4c.portfolio-b.sql-query-formatter",
+  "version": "0.1.0",
+  "category": "Database & Data Engineering Applications",
+  "description": "Normalize SQL whitespace and keyword casing for readable review; it does not execute SQL or rewrite query semantics.",
+  "license": "MIT",
+  "dependencies": [],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "architecture_compatibility": [
+    "any"
+  ],
+  "installation_metadata": {
+    "format_status": "PROVISIONAL",
+    "manager": "Portfolio A manager contract pending"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m sql_query_formatter",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

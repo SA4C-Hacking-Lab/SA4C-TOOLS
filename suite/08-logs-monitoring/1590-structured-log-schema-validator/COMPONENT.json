@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1590,
+  "name": "structured-log-schema-validator",
+  "language": "python",
+  "entrypoint": "structured_log_schema_validator.py",
+  "description": "Validate newline-delimited JSON logs against required keys and basic expected types.",
+  "dependencies": []
+}

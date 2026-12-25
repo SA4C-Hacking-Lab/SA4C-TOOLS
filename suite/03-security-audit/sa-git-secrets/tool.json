@@ -1,0 +1,1 @@
+{"id":"T021","name":"sa-git-secrets","version":"1.0.0","package":"sa-git-secrets","arch":"all","depends":["python","git"],"license":"Apache-2.0","third_party":[],"status":"complete-host-tested","device_tested":false}

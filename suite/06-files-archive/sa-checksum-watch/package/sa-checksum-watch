@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""sa-checksum-watch: notice changes to important files."""
+import argparse, hashlib, json, os, signal, sys
+
+VERSION = "1.0.0"
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def snapshot(paths):
+    out = {}
+    for root in paths:
+        root = os.path.abspath(root)
+        if os.path.isdir(root):
+            files = [os.path.join(b, f) for b, _, names in os.walk(root) for f in names]
+        else:
+            files = [root]
+        for f in files:
+            if os.path.islink(f):
+                out[f] = "link:" + os.readlink(f)
+            elif os.path.isfile(f):
+                out[f] = digest(f)
+    return out
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-checksum-watch", description="Keep the baseline somewhere safe.")
+    p.add_argument("--version", action="version", version="sa-checksum-watch " + VERSION)
+    sub = p.add_subparsers(dest="action", required=True)
+    i = sub.add_parser("init")
+    i.add_argument("baseline")
+    i.add_argument("paths", nargs="+")
+    sub.add_parser("check").add_argument("baseline")
+    a = p.parse_args(argv)
+    try:
+        if a.action == "init":
+            missing = [x for x in a.paths if not os.path.exists(x)]
+            if missing:
+                raise OSError("no such path: %s" % missing[0])
+            files = snapshot(a.paths)
+            files.pop(os.path.abspath(a.baseline), None)
+            with open(a.baseline, "x", encoding="utf-8") as f:
+                json.dump({"roots": [os.path.abspath(x) for x in a.paths], "files": files}, f, indent=1)
+            print("recorded %d file(s)" % len(files))
+            return 0
+        with open(a.baseline, encoding="utf-8") as f:
+            base = json.load(f)
+        old, new = base["files"], snapshot([r for r in base["roots"] if os.path.exists(r)])
+        new.pop(os.path.abspath(a.baseline), None)
+        changes = [("changed", k) for k in old if k in new and old[k] != new[k]]
+        changes += [("removed", k) for k in old if k not in new] + [("added", k) for k in new if k not in old]
+        for kind, path in sorted(changes, key=lambda c: c[1]):
+            print("%-8s %s" % (kind, path))
+        print("%d change(s)" % len(changes))
+        return 1 if changes else 0
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print("sa-checksum-watch: %s" % e, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

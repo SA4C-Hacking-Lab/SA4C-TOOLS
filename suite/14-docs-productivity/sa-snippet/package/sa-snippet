@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""sa-snippet: save and find commands. It never runs them."""
+import argparse, json, os, signal, sys, tempfile
+
+VERSION = "1.0.0"
+
+
+def store():
+    return os.environ.get("SA_SNIPPETS") or os.path.expanduser("~/.sa4c/snippets.json")
+
+
+def load():
+    try:
+        with open(store(), encoding="utf-8") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return {}
+    if not isinstance(data, dict) or not all(isinstance(v, str) for v in data.values()):
+        raise ValueError("unexpected content in %s" % store())
+    return data
+
+
+def save(data):
+    folder = os.path.dirname(os.path.abspath(store()))
+    os.makedirs(folder, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".snip-")  # mode 0600
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, store())
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-snippet", description="Do not store passwords here: it is plain text.")
+    p.add_argument("--version", action="version", version="sa-snippet " + VERSION)
+    sub = p.add_subparsers(dest="action", required=True)
+    add = sub.add_parser("add")
+    add.add_argument("name")
+    add.add_argument("text", nargs="?", help="read from standard input when omitted")
+    add.add_argument("--force", action="store_true")
+    sub.add_parser("show").add_argument("name")
+    sub.add_parser("remove").add_argument("name")
+    sub.add_parser("list").add_argument("word", nargs="?", default="")
+    a = p.parse_args(argv)
+    try:
+        data = load()
+        if a.action == "add":
+            if a.name in data and not a.force:
+                raise ValueError("%s exists (use --force)" % a.name)
+            text = a.text if a.text is not None else sys.stdin.read(1 << 20)
+            if not a.name.strip() or not text.strip():
+                raise ValueError("name and text must not be empty")
+            data[a.name] = text.rstrip("\n")
+            save(data)
+        elif a.action == "list":
+            w = a.word.casefold()
+            for name in sorted(data):
+                if w in name.casefold() or w in data[name].casefold():
+                    print("%s: %s" % (name, data[name].splitlines()[0]))
+        elif a.name not in data:
+            raise ValueError("no snippet named %s" % a.name)
+        elif a.action == "show":
+            print(data[a.name])
+        else:
+            del data[a.name]
+            save(data)
+        return 0
+    except (OSError, ValueError) as e:
+        print("sa-snippet: %s" % e, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

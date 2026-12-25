@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": 1656,
+  "name": "kubernetes-resource-limit-auditor",
+  "title": "Kubernetes resource limit auditor",
+  "description": "Inspect Kubernetes YAML documents for container resource requests and limits.",
+  "category": "defensive-development-tooling",
+  "language": "Python",
+  "entrypoint": "python -m kubernetes_resource_limit_auditor",
+  "status": "provisional",
+  "integration": "Portfolio B; validate against Portfolio A registry/schema before integration",
+  "capabilities": [
+    "Multi-document YAML input",
+    "Container requests check",
+    "Container limits check"
+  ],
+  "limitations": "Requires PyYAML. Recognizes common Pod and workload-template layouts; custom resources, initContainers, and unusual nesting may need additional policy checks."
+}

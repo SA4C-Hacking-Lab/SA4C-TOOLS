@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""sa-netcheck: find the step where a network connection fails."""
+import argparse, json, socket, ssl, sys, threading
+
+VERSION = "1.0.0"
+
+
+def route(ip):
+    """Local address used to reach ip. A UDP connect sends no packets."""
+    family = socket.AF_INET6 if ":" in ip else socket.AF_INET
+    with socket.socket(family, socket.SOCK_DGRAM) as s:
+        s.connect((ip, 53))
+        return "local address " + s.getsockname()[0]
+
+
+def tcp(host, port, timeout):
+    with socket.create_connection((host, port), timeout) as s:
+        return "connected to %s" % s.getpeername()[0]
+
+
+def resolve(host, timeout):
+    box = {}
+
+    def work():
+        try:
+            box["ok"] = sorted({i[4][0] for i in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)})
+        except (OSError, UnicodeError) as e:
+            box["error"] = e
+
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    t.join(timeout)
+    if "ok" in box:
+        return ", ".join(box["ok"][:4])
+    raise box.get("error") or OSError("timed out")
+
+
+def tls(host, port, timeout):
+    context = ssl.create_default_context()
+    with socket.create_connection((host, port), timeout) as raw:
+        with context.wrap_socket(raw, server_hostname=host) as s:
+            return s.version()
+
+
+def run(host, ip, port, timeout):
+    steps = (
+        ("route", lambda: route(ip), "No network route. Check Wi-Fi / mobile data / airplane mode."),
+        ("internet", lambda: tcp(ip, port, timeout), "Cannot reach the test IP. Internet is down or blocked."),
+        ("dns", lambda: resolve(host, timeout), "Name lookup failed. Check DNS / Private DNS / VPN."),
+        ("server", lambda: tcp(host, port, timeout), "Name resolves but the server cannot be reached."),
+        ("tls", lambda: tls(host, port, timeout), "TLS failed. Check date and time, captive portal or proxy."),
+    )
+    results = []
+    for name, step, hint in steps:
+        try:
+            results.append({"step": name, "ok": True, "detail": step()})
+        except (OSError, ssl.SSLError, ValueError) as e:
+            results.append({"step": name, "ok": False, "detail": str(e), "hint": hint})
+    return results
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(
+        prog="sa-netcheck", description="Check route, internet, DNS, server and TLS in order.",
+        epilog="By default contacts 1.1.1.1 and example.com on port 443. Proxy settings are not used. "
+               "Exit codes: 0 all passed, 1 a step failed, 2 usage error.")
+    p.add_argument("host", nargs="?", default="example.com")
+    p.add_argument("--ip", default="1.1.1.1", help="address used to test without DNS")
+    p.add_argument("--port", type=int, default=443)
+    p.add_argument("--timeout", type=float, default=5.0)
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--version", action="version", version="sa-netcheck " + VERSION)
+    a = p.parse_args(argv)
+    if not 1 <= a.port <= 65535 or not 0 < a.timeout <= 60:
+        p.error("port must be 1-65535 and timeout 0-60 seconds")
+    results = run(a.host, a.ip, a.port, a.timeout)
+    failed = [r for r in results if not r["ok"]]
+    if a.json:
+        print(json.dumps(results))
+    else:
+        for r in results:
+            print("%-4s %-9s %s" % ("OK" if r["ok"] else "FAIL", r["step"], r["detail"]))
+        if failed:
+            print("\nStart here: " + failed[0]["hint"])
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""sa-eol: report or fix line endings and trailing spaces."""
+import argparse, os, re, signal, stat, sys, tempfile
+
+VERSION = "1.0.0"
+MAX_BYTES = 10 << 20
+
+
+def stats(data):
+    crlf = data.count(b"\r\n")
+    return {"crlf": crlf, "lf": data.count(b"\n") - crlf, "cr": data.count(b"\r") - crlf,
+            "trailing": len(re.findall(rb"[ \t]+(?=\r|\n|\Z)", data))}
+
+
+def fix(data, eol, trim, final):
+    lines = re.split(rb"(\r\n|\r|\n)", data)
+    target = {"lf": b"\n", "crlf": b"\r\n", "keep": None}[eol]
+    out = []
+    for i in range(0, len(lines), 2):
+        body = lines[i].rstrip(b" \t") if trim else lines[i]
+        sep = lines[i + 1] if i + 1 < len(lines) else b""
+        out.append(body + (target if sep and target else sep))
+    result = b"".join(out)
+    if final and result and not result.endswith((b"\n", b"\r")):
+        result += target or b"\n"
+    return result
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-eol", description="Check line endings; change files only with --apply.")
+    p.add_argument("--version", action="version", version="sa-eol " + VERSION)
+    p.add_argument("files", nargs="+")
+    p.add_argument("--to", choices=["lf", "crlf", "keep"], default="keep")
+    p.add_argument("--trim", action="store_true", help="remove trailing spaces and tabs")
+    p.add_argument("--final-newline", action="store_true")
+    p.add_argument("--apply", action="store_true")
+    a = p.parse_args(argv)
+    wants = a.to != "keep" or a.trim or a.final_newline
+    if a.apply and not wants:
+        p.error("--apply needs --to, --trim or --final-newline")
+    code = 0
+    for path in a.files:
+        name = "".join(c if c.isprintable() else "?" for c in path)
+        try:
+            st = os.lstat(path)
+            if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_BYTES:
+                print("%s: skipped (not a regular file, or over 10 MB)" % name)
+                continue
+            with open(path, "rb") as f:
+                data = f.read()
+            if b"\0" in data:
+                print("%s: skipped (binary)" % name)
+                continue
+            s = stats(data)
+            print("%s: LF %d, CRLF %d, CR %d, trailing %d" % (name, s["lf"], s["crlf"], s["cr"], s["trailing"]))
+            if not wants:
+                continue
+            new = fix(data, a.to, a.trim, a.final_newline)
+            if new == data:
+                continue
+            if not a.apply:
+                print("%s: would change" % name)
+                code = max(code, 1)
+                continue
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), prefix=".sa-eol-")
+            try:
+                with os.fdopen(fd, "wb") as f:
+                    f.write(new)
+                os.chmod(tmp, stat.S_IMODE(st.st_mode))
+                os.replace(tmp, path)
+            finally:
+                if os.path.exists(tmp):
+                    os.unlink(tmp)
+            print("%s: changed" % name)
+        except OSError as e:
+            print("sa-eol: %s" % e.strerror + ": " + name, file=sys.stderr)
+            code = 2
+    return code
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

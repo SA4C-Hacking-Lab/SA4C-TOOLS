@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""sa-ps: simple process list and search. Read-only."""
+import argparse, json, os, sys
+
+VERSION = "1.0.0"
+PROC = os.environ.get("SA_PS_PROC", "/proc")
+
+
+def clean(text):
+    return "".join(c if c.isprintable() else " " for c in text).strip()
+
+
+def read(path):
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return f.read()
+
+
+def info(pid):
+    base = os.path.join(PROC, pid)
+    head, _, tail = read(os.path.join(base, "stat")).rpartition(")")
+    fields = tail.split()
+    rss = 0
+    try:
+        for line in read(os.path.join(base, "status")).splitlines():
+            if line.startswith("VmRSS:"):
+                rss = int(line.split()[1]) * 1024
+    except OSError:
+        pass
+    try:
+        command = clean(read(os.path.join(base, "cmdline")).replace("\0", " "))
+    except OSError:
+        command = ""
+    ticks = os.sysconf("SC_CLK_TCK")
+    return {"pid": int(pid), "ppid": int(fields[1]), "state": fields[0], "rss": rss,
+            "cpu_seconds": (int(fields[11]) + int(fields[12])) / ticks,
+            "name": clean(head.partition("(")[2]), "command": command}
+
+
+def processes():
+    rows = []
+    for pid in os.listdir(PROC):
+        if pid.isdigit():
+            try:
+                rows.append(info(pid))
+            except (OSError, ValueError, IndexError):
+                continue  # exited meanwhile, or hidden from us
+    return rows
+
+
+def select(rows, pattern, sort, own_pid):
+    if pattern:
+        needle = pattern.casefold()
+        rows = [r for r in rows if r["pid"] != own_pid
+                and (needle in r["name"].casefold() or needle in r["command"].casefold())]
+    keys = {"pid": lambda r: r["pid"], "mem": lambda r: (-r["rss"], r["pid"]),
+            "cpu": lambda r: (-r["cpu_seconds"], r["pid"])}
+    return sorted(rows, key=keys[sort])
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(
+        prog="sa-ps", description="List processes you are allowed to see. Never stops any process.",
+        epilog="Exit codes: 0 ok, 1 no match, 2 process list unavailable.")
+    p.add_argument("pattern", nargs="?", help="search name and command line (any case)")
+    p.add_argument("-s", "--sort", choices=("mem", "cpu", "pid"), default="mem")
+    p.add_argument("-n", "--top", type=int, default=0, help="rows to show, 0 for all")
+    p.add_argument("-f", "--full", action="store_true", help="show command lines (may contain secrets)")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--version", action="version", version="sa-ps " + VERSION)
+    a = p.parse_args(argv)
+    if a.top < 0:
+        p.error("--top cannot be negative")
+    try:
+        rows = processes()
+    except OSError as e:
+        print("sa-ps: cannot read process list: %s" % e, file=sys.stderr)
+        return 2
+    rows = select(rows, a.pattern, a.sort, os.getpid())
+    if a.top:
+        rows = rows[:a.top]
+    if not a.full:
+        for r in rows:
+            del r["command"]
+    if a.json:
+        print(json.dumps(rows))
+    else:
+        print("%7s %7s %2s %9s %9s  %s" % ("PID", "PPID", "S", "MEM(MB)", "CPU(s)", "COMMAND" if a.full else "NAME"))
+        for r in rows:
+            print("%7d %7d %2s %9.1f %9.1f  %s" % (r["pid"], r["ppid"], r["state"], r["rss"] / 1048576,
+                                                  r["cpu_seconds"], (r.get("command") or r["name"])))
+    return 1 if a.pattern and not rows else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

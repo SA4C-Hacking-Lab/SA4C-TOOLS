@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""sa-ci-check: common mistakes in GitHub Actions workflows."""
+import argparse, glob, os, re, signal, sys
+
+VERSION = "1.0.0"
+
+
+def check(text):
+    found = []
+    if not re.search(r"(?m)^[\"']?on[\"']?\s*:", text):
+        found.append((1, "error", "no 'on:' trigger"))
+    if not re.search(r"(?m)^jobs\s*:", text):
+        found.append((1, "error", "no 'jobs:'"))
+    if not re.search(r"(?m)^\s*permissions\s*:", text):
+        found.append((1, "warn", "no 'permissions:' block (token may have more rights than needed)"))
+    target = bool(re.search(r"(?m)^\s*(-\s*)?pull_request_target\b|^on\s*:.*pull_request_target", text))
+    run_indent = None
+    for number, line in enumerate(text.split("\n"), 1):
+        if "\t" in line[: len(line) - len(line.lstrip())]:
+            found.append((number, "error", "tab used for indentation"))
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if run_indent is not None and indent <= run_indent:
+            run_indent = None
+        m = re.match(r"(\s*(?:-\s+)?)run\s*:", line)
+        if m:
+            run_indent = len(m.group(1))
+        if run_indent is not None:
+            if re.search(r"\$\{\{[^}]*(github\.event\.[\w.]*(title|body|message|label|ref|name|email)|github\.head_ref)", line):
+                found.append((number, "error", "untrusted text inside a script (injection); pass it through env:"))
+            if re.search(r"\becho\b.*\$\{\{\s*secrets\.", line):
+                found.append((number, "warn", "a secret is echoed"))
+        uses = re.match(r"(?:-\s+)?uses\s*:\s*[\"']?([^\s\"'#]+)", s)
+        if uses and not uses.group(1).startswith(("./", "docker://")):
+            ref = uses.group(1).partition("@")[2]
+            if ref in ("", "main", "master"):
+                found.append((number, "warn", "action not pinned to a version: %s" % uses.group(1)))
+        if target and re.search(r"ref\s*:.*(pull_request\.head|head_ref)", s):
+            found.append((number, "error", "pull_request_target checks out untrusted code"))
+    return found
+
+
+def yaml_error(text):
+    try:
+        import yaml
+    except ImportError:
+        return None
+    try:
+        yaml.safe_load(text)
+    except yaml.YAMLError as e:
+        return str(e).replace("\n", " ")
+    return None
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-ci-check", description="Text checks; a full YAML check needs python-yaml.")
+    p.add_argument("--version", action="version", version="sa-ci-check " + VERSION)
+    p.add_argument("files", nargs="*", help="default: .github/workflows/*.yml")
+    a = p.parse_args(argv)
+    files = a.files or sorted(glob.glob(".github/workflows/*.yml") + glob.glob(".github/workflows/*.yaml"))
+    if not files:
+        print("sa-ci-check: no workflow files", file=sys.stderr)
+        return 2
+    code = 0
+    for path in files:
+        try:
+            with open(path, encoding="utf-8-sig") as f:
+                text = f.read(1 << 20)
+        except (OSError, UnicodeDecodeError) as e:
+            print("sa-ci-check: %s: %s" % (path, e), file=sys.stderr)
+            code = 2
+            continue
+        found = check(text)
+        error = yaml_error(text)
+        if error:
+            found.insert(0, (1, "error", "bad YAML: " + error))
+        for line, level, message in found:
+            print("%s:%d: %s: %s" % (path, line, level, message))
+        code = max(code, 1 if found else 0)
+    return code
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

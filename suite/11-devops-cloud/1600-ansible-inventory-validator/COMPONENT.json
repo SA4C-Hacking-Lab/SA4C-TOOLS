@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1600,
+  "name": "ansible-inventory-validator",
+  "language": "python",
+  "entrypoint": "ansible_inventory_validator.py",
+  "description": "Validate basic JSON Ansible inventory group and child references.",
+  "dependencies": []
+}

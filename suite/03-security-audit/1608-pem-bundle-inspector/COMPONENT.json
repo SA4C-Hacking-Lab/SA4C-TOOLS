@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1608,
+  "name": "pem-bundle-inspector",
+  "language": "python",
+  "entrypoint": "pem_bundle_inspector.py",
+  "description": "Inspect PEM block structure and base64 validity without exporting private key material.",
+  "dependencies": []
+}

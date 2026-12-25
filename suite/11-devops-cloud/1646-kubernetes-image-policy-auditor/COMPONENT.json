@@ -1,0 +1,11 @@
+{
+  "package_id": 1646,
+  "name": "kubernetes-image-policy-auditor",
+  "version": "0.1.0",
+  "language": "python",
+  "runtime": "python>=3.10",
+  "dependencies": [],
+  "entrypoint": "python -m kubernetes_image_policy_auditor",
+  "integration_status": "PROVISIONAL",
+  "description": "Inspect Kubernetes YAML text for image references and mutable tags."
+}

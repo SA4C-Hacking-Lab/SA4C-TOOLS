@@ -1,0 +1,11 @@
+{
+  "package_id": 1647,
+  "name": "jsonl-schema-profiler",
+  "version": "0.1.0",
+  "language": "python",
+  "runtime": "python>=3.10",
+  "dependencies": [],
+  "entrypoint": "python -m jsonl_schema_profiler",
+  "integration_status": "PROVISIONAL",
+  "description": "Profile JSONL fields, observed types, and null frequency."
+}

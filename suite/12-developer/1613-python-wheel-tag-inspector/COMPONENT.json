@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1613,
+  "name": "python-wheel-tag-inspector",
+  "language": "python",
+  "entrypoint": "python_wheel_tag_inspector.py",
+  "description": "Inspect Python wheel filenames and extract distribution, version, build and compatibility tags.",
+  "dependencies": []
+}

@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1576,
+  "name": "sbom-format-normalizer",
+  "language": "python",
+  "entrypoint": "sbom_format_normalizer.py",
+  "description": "Normalize a CycloneDX-like or SPDX-like JSON component list to a stable common JSON shape.",
+  "dependencies": []
+}

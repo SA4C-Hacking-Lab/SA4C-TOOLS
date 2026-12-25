@@ -1,0 +1,33 @@
+{
+  "package_id": 1503,
+  "name": "api-contract-diff",
+  "stable_identifier": "org.sa4c.portfolio-b.api-contract-diff",
+  "version": "0.1.0",
+  "category": "Web Development & API Engineering",
+  "description": "Compare two OpenAPI JSON documents and report removed paths or methods as potential breaking changes.",
+  "license": "MIT",
+  "dependencies": [],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "architecture_compatibility": [
+    "any"
+  ],
+  "installation_metadata": {
+    "format_status": "PROVISIONAL",
+    "manager": "Portfolio A manager contract pending"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m api_contract_diff",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

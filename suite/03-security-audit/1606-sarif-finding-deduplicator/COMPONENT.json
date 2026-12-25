@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1606,
+  "name": "sarif-finding-deduplicator",
+  "language": "python",
+  "entrypoint": "sarif_finding_deduplicator.py",
+  "description": "Deduplicate SARIF results by fingerprint or stable rule-location-message identity.",
+  "dependencies": []
+}

@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+"""sa-deb-lint: check .deb files and Termux-style package recipes. Nothing is installed or run."""
+import argparse, gzip, io, json, posixpath, re, stat, sys, tarfile
+
+VERSION = "1.0.0"
+DEFAULT_PREFIX = "data/data/com.sa4c.liton/files/usr"
+ARCHES = {"aarch64", "arm", "i686", "x86_64", "all"}
+MAX_CONTROL = 10 << 20
+MAX_DATA = 300 << 20
+MAX_MEMBERS = 200000
+MAX_UNPACKED = 4 << 30
+NAME = r"[a-z0-9][a-z0-9+.-]*"
+DEP = re.compile(r"^%s(?::\w+)?\s*(?:\(\s*(?:<<|<=|=|>=|>>|<|>)\s*[^)\s]+\s*\))?$" % NAME)
+HARDCODED = re.compile(r"(?<![\w}$)\"'.])/(?:usr|etc|bin|sbin|var|lib|opt|tmp|home)/")
+SECRETS = ("postinst", "preinst", "postrm", "prerm")
+
+
+class Report:
+    def __init__(self):
+        self.items = []
+
+    def add(self, level, code, message):
+        self.items.append({"level": level, "code": code, "message": message})
+
+
+def read_ar(blob):
+    if not blob.startswith(b"!<arch>\n"):
+        raise ValueError("not a .deb (no ar header)")
+    pos, members = 8, {}
+    while pos + 60 <= len(blob):
+        head = blob[pos:pos + 60]
+        if head[58:60] != b"`\n":
+            raise ValueError("damaged ar member header")
+        name = head[:16].decode("ascii", "replace").strip().rstrip("/")
+        try:
+            size = int(head[48:58])
+        except ValueError:
+            raise ValueError("damaged ar member size")
+        pos += 60
+        if pos + size > len(blob):
+            raise ValueError("ar member is cut short")
+        members[name] = blob[pos:pos + size]
+        pos += size + size % 2
+    return members
+
+
+def open_tar(name, blob):
+    if name.endswith(".zst"):
+        return None
+    modes = {".gz": "r:gz", ".xz": "r:xz", ".bz2": "r:bz2", ".tar": "r:"}
+    for ext, mode in modes.items():
+        if name.endswith(ext):
+            return tarfile.open(fileobj=io.BytesIO(blob), mode=mode)
+    raise ValueError("unknown archive type: " + name)
+
+
+def find(members, base):
+    for name in sorted(members):
+        if name == base or name.startswith(base + "."):
+            return name
+    return None
+
+
+def parse_control(text):
+    fields, last = {}, None
+    for line in text.splitlines():
+        if line[:1] in (" ", "\t") and last:
+            fields[last] += "\n" + line.strip()
+        elif ":" in line:
+            last, _, value = line.partition(":")
+            fields[last.strip()] = value.strip()
+    return fields
+
+
+def check_control(fields, report):
+    for key in ("Package", "Version", "Architecture", "Maintainer", "Description"):
+        if not fields.get(key):
+            report.add("error", "control-missing", "control field %s is missing or empty" % key)
+    if fields.get("Package") and not re.fullmatch(NAME, fields["Package"]):
+        report.add("error", "control-package", "invalid package name: %r" % fields["Package"])
+    if fields.get("Version") and not re.fullmatch(r"(?:\d+:)?\d[A-Za-z0-9.+~-]*", fields["Version"]):
+        report.add("error", "control-version", "invalid version: %r" % fields["Version"])
+    if fields.get("Architecture") and fields["Architecture"] not in ARCHES:
+        report.add("warn", "control-arch", "architecture %r is not one of %s" % (fields["Architecture"], ", ".join(sorted(ARCHES))))
+    for key in ("Depends", "Pre-Depends", "Recommends", "Conflicts", "Breaks", "Replaces", "Provides"):
+        for group in filter(None, (g.strip() for g in fields.get(key, "").split(","))):
+            for alt in group.split("|"):
+                if not DEP.match(alt.strip()):
+                    report.add("error", "control-depends", "cannot understand %s entry: %r" % (key, alt.strip()))
+
+
+def under(path, prefix):
+    return path == prefix or path.startswith(prefix + "/")
+
+
+def check_data(tar, prefix, report):
+    seen, total, count = set(), 0, 0
+    parents = set()
+    if prefix:
+        parts = prefix.split("/")
+        parents = {"/".join(parts[:i]) for i in range(1, len(parts))}
+    for member in tar:
+        count += 1
+        total += max(member.size, 0)
+        if count > MAX_MEMBERS or total > MAX_UNPACKED:
+            report.add("error", "too-large", "package is unreasonably large; stopped checking")
+            return count
+        name = posixpath.normpath(member.name.lstrip("./") or ".") if member.name not in ("./", ".") else "."
+        if name == ".":
+            continue
+        if member.name.startswith("/") or ".." in member.name.split("/"):
+            report.add("error", "unsafe-path", "path escapes the install folder: %r" % member.name)
+            continue
+        if any(ord(c) < 32 for c in member.name):
+            report.add("error", "unsafe-path", "control character in a file name")
+            continue
+        if prefix and not under(name, prefix) and name not in parents:
+            report.add("error", "outside-prefix", "installs outside %s: %s" % (prefix, name))
+        if not member.isdir():
+            if name in seen:
+                report.add("warn", "duplicate", "listed twice: " + name)
+            seen.add(name)
+        if member.mode & (stat.S_ISUID | stat.S_ISGID):
+            report.add("error", "setuid", "setuid/setgid bit on " + name)
+        if member.mode & 0o002 and not member.issym():
+            report.add("warn", "world-writable", "anyone can change " + name)
+        if member.isdev() or member.isfifo():
+            report.add("error", "special-file", "device or pipe in package: " + name)
+        elif member.islnk():
+            report.add("warn", "hardlink", "hard link %s -> %s (Android app storage does not allow hard links)" % (name, member.linkname))
+        elif member.issym():
+            target = member.linkname
+            if target.startswith("/"):
+                if prefix and not under(target.lstrip("/"), prefix):
+                    report.add("warn", "link-outside", "link %s points to %s outside the app prefix" % (name, target))
+            elif prefix:
+                resolved = posixpath.normpath(posixpath.join(posixpath.dirname(name), target))
+                if resolved.startswith("..") or not under(resolved, prefix):
+                    report.add("warn", "link-outside", "link %s -> %s leaves the app prefix" % (name, target))
+        elif member.isfile() and member.mode & 0o111 and member.size:
+            handle = tar.extractfile(member)
+            first = handle.read(200).split(b"\n", 1)[0] if handle else b""
+            if first.startswith(b"#!"):
+                line = first.decode("utf-8", "replace")
+                interpreter = line[2:].split()[0] if line[2:].split() else ""
+                if interpreter.startswith(("/bin/", "/usr/bin/", "/usr/local/bin/", "/sbin/")):
+                    report.add("warn", "shebang", "%s starts with %s; that path usually does not exist on Android" % (name, line.strip()[:60]))
+    if count == 0:
+        report.add("warn", "empty", "package contains no files")
+    return count
+
+
+def lint_deb(blob, prefix):
+    report = Report()
+    members = read_ar(blob)
+    if members.get("debian-binary", b"").strip() != b"2.0":
+        report.add("error", "format", "debian-binary is missing or not 2.0")
+    cname, dname = find(members, "control.tar"), find(members, "data.tar")
+    if not cname or not dname:
+        report.add("error", "format", "control.tar or data.tar is missing")
+        return report
+    if len(members[cname]) > MAX_CONTROL or len(members[dname]) > MAX_DATA:
+        report.add("error", "too-large", "package parts are larger than this tool will check")
+        return report
+    control = open_tar(cname, members[cname])
+    if control is None:
+        report.add("info", "unsupported", "control archive uses zstd; not checked")
+    else:
+        names = {posixpath.normpath(m.name): m for m in control if m.isfile()}
+        entry = names.get("control") or names.get("./control") or next((m for n, m in names.items() if n.endswith("control")), None)
+        if entry is None:
+            report.add("error", "control-missing", "no control file inside control.tar")
+        else:
+            check_control(parse_control(control.extractfile(entry).read(1 << 20).decode("utf-8", "replace")), report)
+        for script in SECRETS:
+            if script in names:
+                report.add("info", "maintainer-script", "has %s; it runs when installed, read it first" % script)
+    data = open_tar(dname, members[dname])
+    if data is None:
+        report.add("info", "unsupported", "data archive uses zstd; not checked")
+    else:
+        check_data(data, prefix, report)
+    return report
+
+
+def lint_recipe(text):
+    report = Report()
+    values, lines = {}, text.splitlines()
+    for number, line in enumerate(lines, 1):
+        m = re.match(r"^(TERMUX_PKG_[A-Z0-9_]+)=(.*)$", line)
+        if m:
+            values[m.group(1)] = m.group(2).strip().strip("\"'")
+    if not values:
+        report.add("error", "recipe", "no TERMUX_PKG_* settings found; is this a package recipe?")
+        return report
+    for key in ("HOMEPAGE", "DESCRIPTION", "LICENSE", "MAINTAINER", "VERSION"):
+        if not values.get("TERMUX_PKG_" + key):
+            report.add("error", "recipe-missing", "TERMUX_PKG_%s is missing or empty" % key)
+    version = values.get("TERMUX_PKG_VERSION", "")
+    if version and not re.fullmatch(r"(?:\d+:)?\d[A-Za-z0-9.+~-]*", version):
+        report.add("error", "recipe-version", "invalid version: %r" % version)
+    if values.get("TERMUX_PKG_SKIP_SRC_EXTRACT") != "true":
+        url, digest = values.get("TERMUX_PKG_SRCURL", ""), values.get("TERMUX_PKG_SHA256", "")
+        if not url:
+            report.add("error", "recipe-source", "TERMUX_PKG_SRCURL is missing (or set TERMUX_PKG_SKIP_SRC_EXTRACT=true)")
+        elif url.startswith("http://"):
+            report.add("warn", "recipe-source", "source is downloaded over plain http")
+        if url and not all(re.fullmatch(r"[0-9a-f]{64}", d) for d in re.split(r"[,\s]+", digest) if d) or (url and not digest):
+            report.add("error", "recipe-sha256", "TERMUX_PKG_SHA256 must be one 64-character hex value per source")
+    for group in filter(None, (g.strip() for g in values.get("TERMUX_PKG_DEPENDS", "").split(","))):
+        for alt in group.split("|"):
+            if not DEP.match(alt.strip()):
+                report.add("error", "recipe-depends", "cannot understand TERMUX_PKG_DEPENDS entry: %r" % alt.strip())
+    for number, line in enumerate(lines, 1):
+        code = line.split("#", 1)[0] if not re.search(r"['\"].*#.*['\"]", line) else line
+        if not code.strip():
+            continue
+        if HARDCODED.search(code):
+            report.add("warn", "hardcoded-path", "line %d: fixed system path; use $TERMUX_PREFIX" % number)
+        if re.search(r"\bsudo\b", code):
+            report.add("error", "sudo", "line %d: sudo does not exist on Android" % number)
+        if re.search(r"\b(?:curl|wget)\b[^;&]*\|\s*(?:ba)?sh\b", code):
+            report.add("error", "pipe-to-shell", "line %d: runs a download without checking it" % number)
+        if re.search(r"\brm\s+-\w*[rR]\w*\s+(?:-\w+\s+)*/(?:\s|$|\*)", code):
+            report.add("error", "rm-root", "line %d: deletes from the root folder" % number)
+        if re.search(r"\bchmod\s+(?:-\w+\s+)*0?777\b", code):
+            report.add("warn", "chmod-777", "line %d: anyone can change these files" % number)
+    return report
+
+
+def safe(text):
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in str(text))
+
+
+def check_file(path, prefix):
+    with open(path, "rb") as f:
+        head = f.read(8)
+        if head == b"!<arch>\n":
+            f.seek(0)
+            blob = f.read(MAX_DATA + MAX_CONTROL + (1 << 20) + 1)
+            if len(blob) > MAX_DATA + MAX_CONTROL + (1 << 20):
+                raise ValueError("file is larger than this tool will check")
+            return lint_deb(blob, prefix)
+        f.seek(0)
+        data = f.read((2 << 20) + 1)
+    if len(data) > 2 << 20:
+        raise ValueError("not a .deb and too large for a recipe")
+    return lint_recipe(data.decode("utf-8", "replace"))
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(
+        prog="sa-deb-lint", description="Check .deb files and Termux-style build.sh recipes. Nothing is run or installed.",
+        epilog="Exit codes: 0 no errors or warnings, 1 errors or warnings found, 2 a file could not be checked.")
+    p.add_argument("files", nargs="+")
+    p.add_argument("--prefix", default=DEFAULT_PREFIX, help="where files must install (default %s)" % DEFAULT_PREFIX)
+    p.add_argument("--no-prefix-check", action="store_true", help="plain Debian package: allow any path")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--version", action="version", version="sa-deb-lint " + VERSION)
+    a = p.parse_args(argv)
+    prefix = None if a.no_prefix_check else a.prefix.strip("/")
+    results, failed, status = [], False, 0
+    for path in a.files:
+        try:
+            report = check_file(path, prefix)
+        except (ValueError, OSError, tarfile.TarError, EOFError, gzip.BadGzipFile, OverflowError) as e:
+            print("sa-deb-lint: %s: %s" % (safe(path), safe(e)), file=sys.stderr)
+            failed = True
+            continue
+        results.append({"file": path, "findings": report.items})
+        if any(i["level"] in ("error", "warn") for i in report.items):
+            status = 1
+    if a.json:
+        print(json.dumps(results, ensure_ascii=False))
+    else:
+        for r in results:
+            for i in r["findings"]:
+                print("%s: %s: %s: %s" % (safe(r["file"]), i["level"], i["code"], safe(i["message"])))
+            if not r["findings"]:
+                print("%s: ok" % safe(r["file"]))
+    return 2 if failed else status
+
+
+if __name__ == "__main__":
+    sys.exit(main())

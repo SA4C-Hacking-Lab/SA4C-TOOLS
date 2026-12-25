@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""sa-pkg-size: size of installed packages, from the dpkg status file."""
+import argparse, os, signal, sys
+
+VERSION = "1.0.0"
+PREFIX = "/data/data/com.sa4c.liton/files/usr"
+
+
+def parse(text):
+    out = {}
+    for block in text.split("\n\n"):
+        fields = dict(l.split(":", 1) for l in block.splitlines() if l[:1] not in (" ", "\t") and ":" in l)
+        if fields.get("Status", "").split()[-1:] == ["installed"]:
+            size = fields.get("Installed-Size", "").strip()
+            out[fields.get("Package", "?").strip()] = int(size) if size.isdigit() else 0
+    return out
+
+
+def human(kb):
+    return "%.1f MB" % (kb / 1024) if kb >= 1024 else "%d KB" % kb
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-pkg-size", description="Sizes are dpkg estimates.")
+    p.add_argument("--version", action="version", version="sa-pkg-size " + VERSION)
+    p.add_argument("names", nargs="*")
+    p.add_argument("-n", "--number", type=int, default=20, help="0 = all")
+    p.add_argument("--status", default=os.path.join(os.environ.get("PREFIX") or PREFIX, "var/lib/dpkg/status"))
+    a = p.parse_args(argv)
+    try:
+        with open(a.status, encoding="utf-8", errors="replace") as f:
+            sizes = parse(f.read())
+    except OSError as e:
+        print("sa-pkg-size: %s" % e, file=sys.stderr)
+        return 2
+    missing = [n for n in a.names if n not in sizes]
+    for n in missing:
+        print("sa-pkg-size: not installed: %s" % n, file=sys.stderr)
+    rows = sorted(((k, v) for k, v in sizes.items() if not a.names or k in a.names), key=lambda r: (-r[1], r[0]))
+    for name, kb in rows[: a.number if a.number > 0 and not a.names else None]:
+        print("%10s  %s" % (human(kb), name))
+    if not a.names:
+        print("%d packages, %s in total" % (len(sizes), human(sum(sizes.values()))))
+    return 1 if missing else 0
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

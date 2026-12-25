@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""sa-csv: select, filter, sort and summarise CSV files. Input is never changed."""
+import argparse, csv, io, math, sys
+
+VERSION = "1.0.0"
+
+
+class CsvError(Exception):
+    pass
+
+
+def load(path, delimiter):
+    if path == "-":
+        text = sys.stdin.buffer.read().decode("utf-8-sig")
+    else:
+        with open(path, "rb") as f:
+            text = f.read().decode("utf-8-sig")
+    reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter, strict=True)
+    header = next(reader, None)
+    if not header:
+        raise CsvError("no header row")
+    if len(set(header)) != len(header):
+        raise CsvError("duplicate column names")
+    rows = []
+    for row in reader:
+        if not row:
+            continue
+        if len(row) != len(header):
+            raise CsvError("line %d has %d fields, expected %d" % (reader.line_num, len(row), len(header)))
+        rows.append(row)
+    return header, rows
+
+
+def column(header, name):
+    if name not in header:
+        raise CsvError("no such column: %s (have: %s)" % (name, ", ".join(header)))
+    return header.index(name)
+
+
+def number(text):
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    return value if math.isfinite(value) else None
+
+
+def where(header, rows, rule):
+    """NAME=value (equal), NAME!=value, or NAME~text (contains, any case)."""
+    found = [(rule.find(op), op) for op in ("!=", "=", "~") if op in rule]
+    if not found:
+        raise CsvError("bad --where rule: %s" % rule)
+    pos, op = min(found)
+    i, value = column(header, rule[:pos]), rule[pos + len(op):]
+    test = {"=": lambda c: c == value, "!=": lambda c: c != value,
+            "~": lambda c: value.casefold() in c.casefold()}[op]
+    return [r for r in rows if test(r[i])]
+
+
+def order(rows, i, reverse):
+    """Numeric sort if every non-empty cell is a number; empty cells go last."""
+    filled = [r for r in rows if r[i] != ""]
+    empty = [r for r in rows if r[i] == ""]
+    numeric = all(number(r[i]) is not None for r in filled)
+    key = (lambda r: number(r[i])) if numeric else (lambda r: r[i].casefold())
+    return sorted(filled, key=key, reverse=reverse) + empty
+
+
+def stats(header, rows, name):
+    i = column(header, name)
+    values = [r[i] for r in rows if r[i] != ""]
+    out = [("rows", len(rows)), ("empty", len(rows) - len(values)), ("unique", len(set(values)))]
+    nums = [number(v) for v in values]
+    if values and None not in nums:
+        total = math.fsum(nums)
+        out += [("min", min(nums)), ("max", max(nums)), ("sum", total), ("mean", total / len(nums))]
+    return out
+
+
+def safe(cell):
+    return "".join(c if c.isprintable() or c in "\t\n" else repr(c)[1:-1] for c in cell)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(
+        prog="sa-csv", description="Work with UTF-8 CSV files that have a header row.",
+        epilog="Order of work: --where, --sort, --head, --columns. FILE '-' reads standard input.")
+    p.add_argument("file")
+    p.add_argument("-d", "--delimiter", default=",", help="one character, or 'tab'")
+    p.add_argument("-c", "--columns", help="comma-separated names to keep")
+    p.add_argument("-w", "--where", action="append", default=[], help="NAME=v, NAME!=v or NAME~text")
+    p.add_argument("-s", "--sort", metavar="NAME")
+    p.add_argument("-r", "--reverse", action="store_true")
+    p.add_argument("-n", "--head", type=int, metavar="N")
+    p.add_argument("--names", action="store_true", help="print column names")
+    p.add_argument("--stats", metavar="NAME", help="summarise one column")
+    p.add_argument("--version", action="version", version="sa-csv " + VERSION)
+    a = p.parse_args(argv)
+    delimiter = "\t" if a.delimiter == "tab" else a.delimiter
+    if len(delimiter) != 1 or delimiter in '"\r\n':
+        p.error("invalid delimiter")
+    if a.head is not None and a.head < 0:
+        p.error("--head cannot be negative")
+    try:
+        header, rows = load(a.file, delimiter)
+        clean = safe if sys.stdout.isatty() else str
+        if a.names:
+            for name in header:
+                print(clean(name))
+            return 0
+        for rule in a.where:
+            rows = where(header, rows, rule)
+        if a.stats:
+            for key, value in stats(header, rows, a.stats):
+                print("%s: %s" % (key, "%.12g" % value))
+            return 0
+        if a.sort:
+            rows = order(rows, column(header, a.sort), a.reverse)
+        if a.head is not None:
+            rows = rows[:a.head]
+        keep = [column(header, n) for n in a.columns.split(",")] if a.columns else range(len(header))
+        out = csv.writer(sys.stdout, delimiter=delimiter, lineterminator="\n")
+        for row in [header] + rows:
+            out.writerow([clean(row[i]) for i in keep])
+    except BrokenPipeError:
+        sys.stderr.close()
+        return 0
+    except (CsvError, csv.Error, UnicodeDecodeError, OSError) as e:
+        print("sa-csv: %s" % safe(str(e)), file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

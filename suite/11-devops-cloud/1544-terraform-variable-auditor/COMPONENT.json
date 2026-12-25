@@ -1,0 +1,32 @@
+{
+  "package_id": 1544,
+  "name": "terraform-variable-auditor",
+  "stable_identifier": "org.sa4c.portfolio-b.terraform-variable-auditor",
+  "version": "0.1.0",
+  "category": "Cloud & DevOps Applications",
+  "description": "Compare Terraform variable declarations with tfvars assignments and report undeclared or missing variables.",
+  "license": "MIT",
+  "dependencies": [],
+  "architecture_compatibility": [
+    "any"
+  ],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "installation_metadata": {
+    "format_status": "PROVISIONAL"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m terraform_variable_auditor",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

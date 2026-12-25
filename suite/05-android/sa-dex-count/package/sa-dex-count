@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""sa-dex-count: method, field and class counts in DEX files."""
+import argparse, re, signal, struct, sys, zipfile
+
+VERSION = "1.0.0"
+NAME = re.compile(r"classes[0-9]*\.dex\Z")
+
+
+def header(data):
+    if len(data) < 0x70 or data[:4] != b"dex\n":
+        raise ValueError("not a DEX file")
+    fields = struct.unpack_from("<I", data, 0x50)[0]
+    methods = struct.unpack_from("<I", data, 0x58)[0]
+    classes = struct.unpack_from("<I", data, 0x60)[0]
+    return methods, fields, classes
+
+
+def count(path):
+    if zipfile.is_zipfile(path):
+        with zipfile.ZipFile(path) as z:
+            rows = []
+            for name in sorted(z.namelist()):
+                if NAME.match(name):
+                    with z.open(name) as f:
+                        rows.append((name, *header(f.read(0x70))))
+        if not rows:
+            raise ValueError("no classes*.dex inside")
+        return rows
+    with open(path, "rb") as f:
+        return [(path, *header(f.read(0x70)))]
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-dex-count", description="Counts references listed in each DEX header.")
+    p.add_argument("--version", action="version", version="sa-dex-count " + VERSION)
+    p.add_argument("file", help="APK, AAR-less zip or .dex")
+    a = p.parse_args(argv)
+    try:
+        rows = count(a.file)
+    except (OSError, ValueError, zipfile.BadZipFile, RuntimeError) as e:
+        print("sa-dex-count: %s" % e, file=sys.stderr)
+        return 2
+    print("%-20s %8s %8s %8s" % ("dex", "methods", "fields", "classes"))
+    for row in rows:
+        print("%-20s %8d %8d %8d" % row)
+    if len(rows) > 1:
+        print("%-20s %8d %8d %8d  (sum; shared references repeat)" % (("total",) + tuple(sum(r[i] for r in rows) for i in (1, 2, 3))))
+    return 0
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

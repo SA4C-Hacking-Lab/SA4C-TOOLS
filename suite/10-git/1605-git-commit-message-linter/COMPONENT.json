@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1605,
+  "name": "git-commit-message-linter",
+  "language": "python",
+  "entrypoint": "git_commit_message_linter.py",
+  "description": "Lint commit messages against configurable Conventional Commits structure and subject length.",
+  "dependencies": []
+}

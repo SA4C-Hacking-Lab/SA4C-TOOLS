@@ -1,0 +1,32 @@
+{
+  "package_id": 1547,
+  "name": "disk-usage-inventory",
+  "stable_identifier": "org.sa4c.portfolio-b.disk-usage-inventory",
+  "version": "0.1.0",
+  "category": "Cloud & DevOps Applications",
+  "description": "Create a deterministic directory size inventory with optional largest-file reporting.",
+  "license": "MIT",
+  "dependencies": [],
+  "architecture_compatibility": [
+    "any"
+  ],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "installation_metadata": {
+    "format_status": "PROVISIONAL"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m disk_usage_inventory",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

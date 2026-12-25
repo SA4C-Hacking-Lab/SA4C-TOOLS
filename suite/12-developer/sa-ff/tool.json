@@ -1,0 +1,1 @@
+{"id":"T092","name":"sa-ff","version":"1.0.0","package":"sa-ff","arch":"all","depends":["python (>= 3.11)"],"license":"Apache-2.0","third_party":[],"status":"complete-host-tested","device_tested":false}

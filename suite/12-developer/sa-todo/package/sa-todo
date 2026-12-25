@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""sa-todo: list TODO comments in code."""
+import argparse, json, os, re, signal, sys
+
+VERSION = "1.0.0"
+SKIP = {".git", "node_modules", "__pycache__", ".venv", "build", "dist", "target"}
+
+
+def scan(root, tags):
+    # a tag counts only after a comment marker, so identifiers like TODO_LIST are ignored
+    rx = re.compile(r"(?:#|//|/\*|<!--|--|;|^\s*\*)\s*(%s)\b[:\s]*(.*)" % "|".join(map(re.escape, tags)))
+    if os.path.isfile(root):
+        paths = [root]
+    else:
+        paths = []
+        for base, dirs, files in os.walk(root):
+            dirs[:] = sorted(d for d in dirs if d not in SKIP)
+            paths += [os.path.join(base, f) for f in sorted(files)]
+    for path in paths:
+        try:
+            if os.path.islink(path) or not os.path.isfile(path) or os.path.getsize(path) > 2 << 20:
+                continue
+            with open(path, "rb") as f:
+                data = f.read()
+        except OSError:
+            continue
+        if b"\0" in data:
+            continue
+        for number, line in enumerate(data.decode("utf-8", "replace").split("\n"), 1):
+            m = rx.search(line)
+            if m:
+                text = re.sub(r"\s*(\*/|-->)\s*$", "", m.group(2).strip())
+                yield {"file": path, "line": number, "tag": m.group(1), "text": "".join(c for c in text if c.isprintable())}
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-todo", description="Find TODO, FIXME, XXX and HACK comments.")
+    p.add_argument("--version", action="version", version="sa-todo " + VERSION)
+    p.add_argument("path", nargs="?", default=".")
+    p.add_argument("-t", "--tag", action="append")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--fail", action="store_true", help="exit 1 when any is found")
+    a = p.parse_args(argv)
+    if not os.path.exists(a.path) or (a.tag and not all(a.tag)):
+        print("sa-todo: bad path or empty tag", file=sys.stderr)
+        return 2
+    items = list(scan(a.path, a.tag or ["TODO", "FIXME", "XXX", "HACK"]))
+    if a.json:
+        print(json.dumps(items, ensure_ascii=False, indent=2))
+    else:
+        for i in items:
+            print("%s:%d: %s %s" % (i["file"], i["line"], i["tag"], i["text"]))
+        print("%d item(s)" % len(items))
+    return 1 if a.fail and items else 0
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

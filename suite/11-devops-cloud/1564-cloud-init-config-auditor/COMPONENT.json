@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": 1564,
+  "name": "cloud-init-config-auditor",
+  "version": "0.1.0",
+  "category": "Cloud & DevOps Applications",
+  "entrypoint": "cloud_init_config_auditor:main",
+  "runtime": "python>=3.11",
+  "dependencies": []
+}

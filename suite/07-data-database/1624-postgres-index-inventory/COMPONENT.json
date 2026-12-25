@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1624,
+  "name": "postgres-index-inventory",
+  "language": "python",
+  "entrypoint": "python postgres_index_inventory.py",
+  "description": "Extract PostgreSQL CREATE INDEX statements from SQL files and summarize index definitions.",
+  "dependencies": []
+}

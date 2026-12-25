@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1625,
+  "name": "docker-compose-service-map",
+  "language": "python",
+  "entrypoint": "python docker_compose_service_map.py",
+  "description": "Build a service dependency and published-port map from Docker Compose YAML using a conservative text parser.",
+  "dependencies": []
+}

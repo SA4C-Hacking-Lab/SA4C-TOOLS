@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": 1653,
+  "name": "toml-duplicate-key-preflight",
+  "title": "TOML duplicate-key preflight",
+  "description": "Parse TOML with the standard library to detect invalid syntax and duplicate keys.",
+  "category": "defensive-development-tooling",
+  "language": "Python",
+  "entrypoint": "python -m toml_duplicate_key_preflight",
+  "status": "provisional",
+  "integration": "Portfolio B; validate against Portfolio A registry/schema before integration",
+  "capabilities": [
+    "TOML syntax validation",
+    "Duplicate-key rejection by parser",
+    "Top-level key count"
+  ],
+  "limitations": "Uses Python 3.11+ tomllib parser. Parser errors identify duplicate keys and syntax issues; no rewriting."
+}

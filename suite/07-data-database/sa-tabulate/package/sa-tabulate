@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""sa-tabulate: turn delimited text into an aligned table."""
+import argparse, csv, io, signal, sys, unicodedata
+
+VERSION = "1.0.0"
+MAX_BYTES = 10 << 20
+
+
+def width(s):
+    return sum(0 if unicodedata.category(c) in ("Mn", "Me", "Cf") else 2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in s)
+
+
+def clean(s):
+    return "".join(c if c.isprintable() or c == "\u200c" or c == "\u200d" else " " for c in s)
+
+
+def parse(text, delim):
+    if delim is None:
+        return [line.split() for line in text.splitlines() if line.strip()]
+    return [r for r in csv.reader(io.StringIO(text, newline=""), delimiter=delim) if r]
+
+
+def render(rows, header, markdown):
+    n = max(len(r) for r in rows)
+    rows = [[clean(c) for c in r] + [""] * (n - len(r)) for r in rows]
+    if markdown:
+        rows = [[c.replace("\\", "\\\\").replace("|", "\\|") for c in r] for r in rows]
+    w = [max(3 if markdown else 0, *(width(r[i]) for r in rows)) for i in range(n)]
+
+    def line(r):
+        cells = [c + " " * (w[i] - width(c)) for i, c in enumerate(r)]
+        return "| " + " | ".join(cells) + " |" if markdown else "  ".join(cells).rstrip()
+
+    out = [line(r) for r in rows]
+    if markdown:
+        out.insert(1, "| " + " | ".join("-" * x for x in w) + " |")
+    elif header:
+        out.insert(1, "  ".join("-" * x for x in w).rstrip())
+    return "\n".join(out) + "\n"
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-tabulate", description="Align text into a table. Default input columns are split by spaces.")
+    p.add_argument("--version", action="version", version="sa-tabulate " + VERSION)
+    p.add_argument("file", nargs="?", default="-")
+    p.add_argument("-d", "--delimiter", help="one character, or \\t; quoted fields work as in CSV")
+    p.add_argument("-H", "--header", action="store_true", help="first row is a header")
+    p.add_argument("-m", "--markdown", action="store_true", help="Markdown table (first row is the header)")
+    a = p.parse_args(argv)
+    d = "\t" if a.delimiter == "\\t" else a.delimiter
+    if d is not None and (len(d) != 1 or d in "\r\n\""):
+        p.error("delimiter must be one character (not quote or newline)")
+    try:
+        if a.file == "-":
+            data = sys.stdin.buffer.read(MAX_BYTES + 1)
+        else:
+            with open(a.file, "rb") as f:
+                data = f.read(MAX_BYTES + 1)
+        if len(data) > MAX_BYTES:
+            raise ValueError("input is larger than 10 MB")
+        rows = parse(data.decode("utf-8-sig"), d)
+        if rows:
+            sys.stdout.buffer.write(render(rows, a.header, a.markdown).encode("utf-8"))
+        return 0
+    except (OSError, ValueError, csv.Error) as e:
+        print("sa-tabulate: %s" % clean(str(e)), file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": 1555,
+  "name": "pyproject-metadata-checker",
+  "version": "0.1.0",
+  "category": "Programming & Development",
+  "entrypoint": "pyproject_metadata_checker:main",
+  "runtime": "python>=3.11",
+  "dependencies": []
+}

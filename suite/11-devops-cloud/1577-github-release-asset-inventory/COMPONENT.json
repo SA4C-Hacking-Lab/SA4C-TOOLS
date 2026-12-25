@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1577,
+  "name": "github-release-asset-inventory",
+  "language": "python",
+  "entrypoint": "github_release_asset_inventory.py",
+  "description": "Create a deterministic inventory of files and SHA-256 hashes in a release directory.",
+  "dependencies": []
+}

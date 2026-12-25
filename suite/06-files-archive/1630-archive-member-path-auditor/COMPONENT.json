@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1630,
+  "name": "archive-member-path-auditor",
+  "language": "python",
+  "entrypoint": "python archive_member_path_auditor.py",
+  "description": "Inspect ZIP member names for absolute paths, traversal segments, and suspicious duplicate entries without extracting files.",
+  "dependencies": []
+}

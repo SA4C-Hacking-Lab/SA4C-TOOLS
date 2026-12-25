@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""sa-apk-info: show what an APK declares. The APK is only read, never run or installed."""
+import argparse, hashlib, json, os, struct, sys, zipfile
+
+VERSION = "1.0.0"
+MAX_MANIFEST = 20 << 20
+MAX_ENTRIES = 100000
+NULL = 0xFFFFFFFF
+# Framework attribute ids: used when a manifest has hidden or blank attribute names.
+KNOWN = {0x01010001: "label", 0x01010003: "name", 0x01010010: "exported", 0x0101000F: "debuggable",
+         0x0101020C: "minSdkVersion", 0x01010270: "targetSdkVersion", 0x01010271: "maxSdkVersion",
+         0x0101021B: "versionCode", 0x0101021C: "versionName", 0x01010280: "allowBackup",
+         0x010104EC: "usesCleartextTraffic", 0x01010572: "compileSdkVersion", 0x01010006: "permission"}
+COMPONENTS = ("activity", "activity-alias", "service", "receiver", "provider")
+
+
+class ApkError(Exception):
+    pass
+
+
+def unpack(fmt, data, pos):
+    try:
+        return struct.unpack_from(fmt, data, pos)
+    except struct.error:
+        raise ApkError("damaged AndroidManifest.xml (cut short)")
+
+
+def read_pool(data, start, size):
+    count, _styles, flags, strings_at = unpack("<IIII", data, start + 8)
+    if count > size // 4:
+        raise ApkError("damaged string table")
+    header = unpack("<H", data, start + 2)[0]
+    utf8 = bool(flags & 0x100)
+    result = []
+    for i in range(count):
+        offset = unpack("<I", data, start + header + 4 * i)[0]
+        pos = start + strings_at + offset
+        if pos >= start + size:
+            raise ApkError("damaged string table")
+        if utf8:
+            for _ in range(2):  # characters, then bytes
+                first = data[pos]
+                pos += 1
+                if first & 0x80:
+                    pos += 1
+            length = (first & 0x7F) << 8 | data[pos - 1] if first & 0x80 else first
+            result.append(data[pos:pos + length].decode("utf-8", "replace"))
+        else:
+            length = unpack("<H", data, pos)[0]
+            pos += 2
+            if length & 0x8000:
+                length = (length & 0x7FFF) << 16 | unpack("<H", data, pos)[0]
+                pos += 2
+            result.append(data[pos:pos + 2 * length].decode("utf-16-le", "replace"))
+    return result
+
+
+def value_of(strings, raw, kind, data):
+    if raw != NULL:
+        return strings[raw] if raw < len(strings) else ""
+    if kind == 0x03:
+        return strings[data] if data < len(strings) else ""
+    if kind == 0x10:
+        return struct.unpack("<i", struct.pack("<I", data))[0]
+    if kind == 0x11:
+        return data
+    if kind == 0x12:
+        return data != 0
+    if kind == 0x01:
+        return "@0x%08x" % data
+    return data
+
+
+def elements(data):
+    """Yield ('start', tag, attrs) and ('end', tag, None) from a binary manifest."""
+    if len(data) < 8 or unpack("<H", data, 0)[0] != 0x0003:
+        raise ApkError("AndroidManifest.xml is not in Android binary format")
+    end = min(unpack("<I", data, 4)[0], len(data))
+    pos, strings, resmap = 8, [], []
+    while pos + 8 <= end:
+        kind, _hs, size = unpack("<HHI", data, pos)
+        if size < 8 or pos + size > end:
+            raise ApkError("damaged AndroidManifest.xml (bad chunk size)")
+        if kind == 0x0001:
+            strings = read_pool(data, pos, size)
+        elif kind == 0x0180:
+            resmap = [unpack("<I", data, pos + 8 + 4 * i)[0] for i in range((size - 8) // 4)]
+        elif kind in (0x0102, 0x0103):
+            name_index = unpack("<I", data, pos + 20)[0]
+            tag = strings[name_index] if name_index < len(strings) else ""
+            if kind == 0x0103:
+                yield "end", tag, None
+            else:
+                attr_start, attr_size, count = unpack("<HHH", data, pos + 24)
+                if count * max(attr_size, 20) > size:
+                    raise ApkError("damaged AndroidManifest.xml (bad attributes)")
+                attrs = {}
+                for i in range(count):
+                    at = pos + 16 + attr_start + i * attr_size
+                    _ns, name, raw, _sz, _r, vtype, vdata = unpack("<IIIHBBI", data, at)
+                    label = strings[name] if name < len(strings) else ""
+                    if name < len(resmap) and resmap[name] in KNOWN:
+                        label = KNOWN[resmap[name]]
+                    attrs[label] = value_of(strings, raw, vtype, vdata)
+                yield "start", tag, attrs
+        pos += size
+
+
+def describe_manifest(data):
+    info = {"package": None, "version_name": None, "version_code": None, "min_sdk": None, "target_sdk": None,
+            "compile_sdk": None, "label": None, "debuggable": False, "cleartext": None, "allow_backup": None,
+            "permissions": [], "defined_permissions": [], "components": {}, "reachable": []}
+    stack, seen_root = [], False  # stack holds open tag names
+    for event, tag, attrs in elements(data):
+        if event == "end":
+            if stack and stack[-1] == tag:
+                stack.pop()
+            continue
+        parent = stack[-1] if stack else None
+        if tag == "manifest" and not seen_root:
+            seen_root = True
+            info.update(package=attrs.get("package"), version_name=attrs.get("versionName"),
+                        version_code=attrs.get("versionCode"), compile_sdk=attrs.get("compileSdkVersion"))
+        elif tag == "uses-sdk":
+            info.update(min_sdk=attrs.get("minSdkVersion"), target_sdk=attrs.get("targetSdkVersion"))
+        elif tag in ("uses-permission", "uses-permission-sdk-23") and attrs.get("name"):
+            info["permissions"].append(attrs["name"])
+        elif tag == "permission" and attrs.get("name"):
+            info["defined_permissions"].append(attrs["name"])
+        elif tag == "application" and parent == "manifest":
+            label = attrs.get("label")
+            info.update(label=label if isinstance(label, str) and not label.startswith("@") else None,
+                        debuggable=attrs.get("debuggable") is True, cleartext=attrs.get("usesCleartextTraffic"),
+                        allow_backup=attrs.get("allowBackup"))
+        elif tag in COMPONENTS and parent == "application":
+            info["components"][tag] = info["components"].get(tag, 0) + 1
+        stack.append(tag)
+    return info
+
+
+def reachable(data):
+    """Components other apps can start: exported, or with an intent filter and no explicit setting."""
+    out, stack = [], []
+    for event, tag, attrs in elements(data):
+        if event == "end":
+            if stack and stack[-1]["tag"] == tag:
+                done = stack.pop()
+                if done.get("component"):
+                    exported = done["exported"]
+                    effective = exported is True or (exported is None and done["filter"] and done["tag"] != "provider")
+                    if effective:
+                        out.append({"type": done["tag"], "name": done["name"], "permission": done["permission"]})
+            continue
+        parent = stack[-1]["tag"] if stack else None
+        if tag in COMPONENTS and parent == "application":
+            stack.append({"tag": tag, "component": True, "name": attrs.get("name"),
+                          "exported": attrs.get("exported"), "permission": attrs.get("permission"), "filter": False})
+            continue
+        if tag == "intent-filter" and parent in COMPONENTS and stack[-1].get("component"):
+            stack[-1]["filter"] = True
+        stack.append({"tag": tag})
+    return out
+
+
+def inspect(path):
+    try:
+        archive = zipfile.ZipFile(path)
+    except (zipfile.BadZipFile, OSError) as e:
+        raise ApkError("not a readable APK/zip file: %s" % e)
+    with archive:
+        infos = archive.infolist()
+        if len(infos) > MAX_ENTRIES:
+            raise ApkError("too many entries")
+        names = [i.filename for i in infos]
+        try:
+            entry = archive.getinfo("AndroidManifest.xml")
+        except KeyError:
+            raise ApkError("no AndroidManifest.xml inside (not an APK?)")
+        if entry.file_size > MAX_MANIFEST:
+            raise ApkError("AndroidManifest.xml is unreasonably large")
+        try:
+            with archive.open(entry) as f:
+                manifest = f.read(MAX_MANIFEST + 1)
+        except (zipfile.BadZipFile, NotImplementedError, EOFError, OSError, RuntimeError) as e:
+            raise ApkError("cannot read AndroidManifest.xml: %s" % e)
+        if len(manifest) > MAX_MANIFEST:
+            raise ApkError("AndroidManifest.xml is unreasonably large")
+        info = describe_manifest(manifest)
+        info["reachable"] = reachable(manifest)
+        start_dir = archive.start_dir
+    with open(path, "rb") as f:
+        digest = hashlib.sha256()
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+        f.seek(max(start_dir - 16, 0))
+        block_magic = f.read(16) == b"APK Sig Block 42"
+    info.update(
+        sha256=digest.hexdigest(),
+        size=os.path.getsize(path),
+        signing={"v1_files": sorted(n for n in names if n.startswith("META-INF/") and n.endswith((".RSA", ".DSA", ".EC"))),
+                 "v2_plus_block": block_magic, "verified": False},
+        abis=sorted({n.split("/")[1] for n in names if n.startswith("lib/") and n.count("/") >= 2}),
+        dex_files=sum(1 for n in names if n.startswith("classes") and n.endswith(".dex") and "/" not in n))
+    return info
+
+
+def safe(value):
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in str(value))
+
+
+def show(info):
+    out = ["Package    %s" % safe(info["package"]),
+           "Version    %s (code %s)" % (safe(info["version_name"]), safe(info["version_code"])),
+           "SDK        min %s, target %s, compile %s" % (info["min_sdk"], info["target_sdk"], info["compile_sdk"]),
+           "Label      %s" % (safe(info["label"]) if info["label"] else "(stored as a resource; not read)"),
+           "File       %d bytes, sha256 %s" % (info["size"], info["sha256"])]
+    s = info["signing"]
+    out.append("Signing    v1 files: %s; v2+ block: %s; NOT verified" % (
+        ", ".join(safe(x) for x in s["v1_files"]) or "none", "yes" if s["v2_plus_block"] else "no"))
+    out.append("Native     %s" % (", ".join(map(safe, info["abis"])) or "none"))
+    out.append("DEX files  %d" % info["dex_files"])
+    out.append("Permissions (%d)" % len(info["permissions"]))
+    out += ["  " + safe(p) for p in info["permissions"]]
+    out.append("Components %s" % (", ".join("%s %d" % kv for kv in sorted(info["components"].items())) or "none"))
+    out.append("Reachable by other apps (%d)" % len(info["reachable"]))
+    out += ["  %s %s%s" % (r["type"], safe(r["name"]), " [needs %s]" % safe(r["permission"]) if r["permission"] else "")
+            for r in info["reachable"]]
+    notes = []
+    if info["debuggable"]:
+        notes.append("debuggable=true: do not publish like this")
+    if info["cleartext"] is True:
+        notes.append("allows unencrypted (http) traffic")
+    if info["allow_backup"] is True:
+        notes.append("allowBackup=true")
+    out += ["Notes      " + n for n in notes]
+    return "\n".join(out)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-apk-info", description="Show package, version, permissions and more of an APK.",
+                                epilog="Exit codes: 0 ok, 1 not a usable APK, 2 usage error.")
+    p.add_argument("apk")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--version", action="version", version="sa-apk-info " + VERSION)
+    a = p.parse_args(argv)
+    try:
+        info = inspect(a.apk)
+    except (ApkError, OSError, RecursionError, IndexError) as e:
+        print("sa-apk-info: %s" % safe(e), file=sys.stderr)
+        return 1
+    print(json.dumps(info, ensure_ascii=False) if a.json else show(info))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

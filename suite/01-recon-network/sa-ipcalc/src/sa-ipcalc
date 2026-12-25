@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""sa-ipcalc: IPv4 and IPv6 subnet calculator (offline)."""
+import argparse, ipaddress, signal, sys
+
+VERSION = "1.0.0"
+
+
+def info(text):
+    i = ipaddress.ip_interface(text)
+    n = i.network
+    first, last = n.network_address, n.broadcast_address
+    hosts = n.num_addresses
+    rows = [("address", str(i.ip)), ("network", str(n)), ("netmask", str(n.netmask))]
+    if n.version == 4 and n.prefixlen < 31:
+        rows.append(("broadcast", str(last)))
+        first, last, hosts = first + 1, last - 1, hosts - 2
+    rows += [("first", str(first)), ("last", str(last)), ("usable", str(hosts)),
+             ("private", "yes" if i.ip.is_private else "no")]
+    return rows
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-ipcalc", description="Subnet details, containment and splitting.")
+    p.add_argument("--version", action="version", version="sa-ipcalc " + VERSION)
+    p.add_argument("address", help="e.g. 192.168.1.10/24")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--contains", metavar="IP")
+    g.add_argument("--split", type=int, metavar="PREFIX")
+    a = p.parse_args(argv)
+    try:
+        net = ipaddress.ip_interface(a.address).network
+        if a.contains:
+            yes = ipaddress.ip_address(a.contains) in net
+            print("%s is %sin %s" % (a.contains, "" if yes else "not ", net))
+            return 0 if yes else 1
+        if a.split is not None:
+            if not net.prefixlen <= a.split <= net.max_prefixlen:
+                raise ValueError("new prefix must be %d-%d" % (net.prefixlen, net.max_prefixlen))
+            if a.split - net.prefixlen > 10:
+                raise ValueError("that would make more than 1024 subnets")
+            for s in net.subnets(new_prefix=a.split):
+                print(s)
+        else:
+            for k, v in info(a.address):
+                print("%-10s %s" % (k, v))
+        return 0
+    except ValueError as e:
+        print("sa-ipcalc: %s" % e, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

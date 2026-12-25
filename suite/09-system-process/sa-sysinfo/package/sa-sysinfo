@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""sa-sysinfo: one-page CPU, memory and storage report. Read-only."""
+import argparse, json, os, platform, shutil, subprocess, sys
+
+VERSION = "1.0.0"
+PROC = os.environ.get("SA_SYSINFO_PROC", "/proc")
+
+
+def read(name):
+    try:
+        with open(os.path.join(PROC, name), encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def getprop(key):
+    if not shutil.which("getprop"):
+        return None
+    try:
+        out = subprocess.run(["getprop", key], capture_output=True, text=True, timeout=3).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out or None
+
+
+def memory():
+    values = {}
+    for line in (read("meminfo") or "").splitlines():
+        name, _, rest = line.partition(":")
+        parts = rest.split()
+        if parts and parts[0].isdigit():
+            values[name] = int(parts[0]) * 1024
+    return {k: values.get(v) for k, v in (("total", "MemTotal"), ("available", "MemAvailable"),
+                                           ("swap_total", "SwapTotal"), ("swap_free", "SwapFree"))}
+
+
+def cpu_name():
+    for line in (read("cpuinfo") or "").splitlines():
+        name, _, value = line.partition(":")
+        if name.strip() in ("model name", "Hardware") and value.strip():
+            return value.strip()
+    return getprop("ro.soc.model")
+
+
+def number(name):
+    try:
+        return float((read(name) or "").split()[0])
+    except (IndexError, ValueError):
+        return None
+
+
+def disk(path):
+    try:
+        u = shutil.disk_usage(path)
+    except OSError:
+        return None
+    return {"path": path, "total": u.total, "free": u.free}
+
+
+def collect(paths):
+    return {
+        "device": " ".join(x for x in (getprop("ro.product.manufacturer"), getprop("ro.product.model")) if x) or None,
+        "android": getprop("ro.build.version.release"),
+        "kernel": platform.release() or None,
+        "arch": platform.machine() or None,
+        "cpu": cpu_name(),
+        "cores": os.cpu_count(),
+        "load_1m": number("loadavg"),
+        "uptime_seconds": number("uptime"),
+        "memory": memory(),
+        "storage": [d for d in (disk(p) for p in paths) if d],
+    }
+
+
+def size(n):
+    return "unavailable" if n is None else "%.1f GB" % (n / 1024 ** 3)
+
+
+def text(data):
+    def show(v):
+        return "unavailable" if v is None else str(v)
+
+    up = data["uptime_seconds"]
+    m = data["memory"]
+    rows = [("Device", show(data["device"])), ("Android", show(data["android"])),
+            ("Kernel", show(data["kernel"])), ("Arch", show(data["arch"])),
+            ("CPU", show(data["cpu"])), ("Cores", show(data["cores"])),
+            ("Load (1m)", show(data["load_1m"])),
+            ("Uptime", "unavailable" if up is None else "%dd %dh %dm" % (up // 86400, up % 86400 // 3600, up % 3600 // 60)),
+            ("Memory", "%s free of %s" % (size(m["available"]), size(m["total"]))),
+            ("Swap", "%s free of %s" % (size(m["swap_free"]), size(m["swap_total"])))]
+    rows += [("Storage", "%s free of %s  (%s)" % (size(d["free"]), size(d["total"]), d["path"])) for d in data["storage"]]
+    return "\n".join("%-10s %s" % r for r in rows)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-sysinfo", description="Show hardware and resource information.",
+                                epilog="Android may hide some values; those show as unavailable.")
+    p.add_argument("paths", nargs="*", help="folders to report storage for (default: home)")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--version", action="version", version="sa-sysinfo " + VERSION)
+    a = p.parse_args(argv)
+    paths = a.paths or [os.path.expanduser("~")]
+    data = collect(paths)
+    print(json.dumps(data) if a.json else text(data))
+    return 2 if len(data["storage"]) != len(paths) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

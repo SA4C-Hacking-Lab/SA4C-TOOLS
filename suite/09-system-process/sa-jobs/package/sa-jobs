@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""sa-jobs: start, list, read logs of and stop background jobs."""
+import argparse, json, os, re, shutil, signal, subprocess, sys, time
+
+VERSION = "1.0.0"
+NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}\Z")
+
+
+def home():
+    return os.environ.get("SA_JOBS_DIR") or os.path.expanduser("~/.sa4c/jobs")
+
+
+def start_time(pid):
+    try:
+        with open("/proc/%d/stat" % pid) as f:
+            fields = f.read().rsplit(")", 1)[1].split()
+    except OSError:
+        return None
+    return None if fields[0] == "Z" else fields[19]
+
+
+def load(d):
+    try:
+        with open(os.path.join(d, "job.json")) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def state(d, job):
+    try:
+        with open(os.path.join(d, "exit")) as f:
+            return "exit " + f.read().strip()
+    except OSError:
+        pass
+    # the start time guards against a reused process id
+    return "running" if start_time(job["pid"]) == job["start"] else "lost"
+
+
+def supervise(d, cmd):
+    """Runs in its own session: run the command, then record the exit code."""
+    signal.signal(signal.SIGTERM, lambda *x: None)  # the child keeps the default
+    open(os.path.join(d, "ready"), "w").close()  # "stop" is safe from here on
+    try:
+        code = subprocess.call(cmd)
+    except OSError as e:
+        print("cannot run: %s" % e, flush=True)
+        code = 127
+    with open(os.path.join(d, "exit.tmp"), "w") as f:
+        f.write(str(code))
+    os.replace(os.path.join(d, "exit.tmp"), os.path.join(d, "exit"))
+    return 0
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["_run"]:
+        return supervise(argv[1], argv[2:])
+    p = argparse.ArgumentParser(prog="sa-jobs", description="Background jobs with logs.")
+    p.add_argument("--version", action="version", version="sa-jobs " + VERSION)
+    sub = p.add_subparsers(dest="action", required=True)
+    s = sub.add_parser("start")
+    s.add_argument("name")
+    s.add_argument("command", nargs=argparse.REMAINDER)
+    sub.add_parser("list")
+    for action in ("log", "stop", "remove"):
+        sub.add_parser(action).add_argument("name")
+    a = p.parse_args(argv)
+    try:
+        root = home()
+        os.makedirs(root, mode=0o700, exist_ok=True)
+        if a.action == "list":
+            for name in sorted(os.listdir(root)):
+                d = os.path.join(root, name)
+                job = load(d)
+                if job:
+                    print("%-20s %-10s %s" % (name, state(d, job), " ".join(job["command"])))
+            return 0
+        if not NAME.match(a.name):
+            p.error("name: letters, digits, _ . - (not starting with . or -)")
+        d = os.path.join(root, a.name)
+        if a.action == "start":
+            cmd = a.command[1:] if a.command[:1] == ["--"] else a.command
+            if not cmd:
+                p.error("give a command")
+            if os.path.lexists(d):
+                print("sa-jobs: job %s already exists (remove it first)" % a.name, file=sys.stderr)
+                return 1
+            os.mkdir(d, 0o700)
+            with open(os.path.join(d, "log"), "wb") as log:
+                proc = subprocess.Popen([sys.executable, "-B", os.path.abspath(__file__), "_run", os.path.abspath(d), *cmd],
+                                        stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+            with open(os.path.join(d, "job.json"), "w") as f:
+                json.dump({"pid": proc.pid, "start": start_time(proc.pid), "command": cmd}, f)
+            for _ in range(100):
+                if os.path.exists(os.path.join(d, "ready")) or proc.poll() is not None:
+                    break
+                time.sleep(0.05)
+            print("started %s (pid %d)" % (a.name, proc.pid))
+            return 0
+        job = load(d)
+        if not job:
+            print("sa-jobs: no such job: %s" % a.name, file=sys.stderr)
+            return 1
+        now = state(d, job)
+        if a.action == "log":
+            with open(os.path.join(d, "log"), "rb") as f:
+                shutil.copyfileobj(f, sys.stdout.buffer)
+        elif a.action == "stop":
+            if now != "running":
+                print("%s is not running (%s)" % (a.name, now))
+                return 1
+            os.killpg(job["pid"], signal.SIGTERM)
+            for _ in range(30):
+                if state(d, job) != "running":
+                    break
+                time.sleep(0.1)
+            else:
+                os.killpg(job["pid"], signal.SIGKILL)
+            print("stopped %s" % a.name)
+        else:
+            if now == "running":
+                print("sa-jobs: stop %s first" % a.name, file=sys.stderr)
+                return 1
+            shutil.rmtree(d)
+            print("removed %s" % a.name)
+        return 0
+    except OSError as e:
+        print("sa-jobs: %s" % e, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

@@ -1,0 +1,32 @@
+{
+  "package_id": 1526,
+  "name": "json-api-response-diff",
+  "stable_identifier": "org.sa4c.portfolio-b.json-api-response-diff",
+  "version": "0.1.0",
+  "category": "Web Development & API Engineering",
+  "description": "Compare JSON API response samples and report added, removed, and type-changed object paths while masking configured sensitive keys.",
+  "license": "MIT",
+  "dependencies": [],
+  "architecture_compatibility": [
+    "any"
+  ],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "installation_metadata": {
+    "format_status": "PROVISIONAL"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m json_api_response_diff",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

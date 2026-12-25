@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""sa-sub: find and replace across files, preview first."""
+import argparse, difflib, os, re, signal, stat, sys, tempfile
+
+VERSION = "1.0.0"
+MAX_BYTES = 5 << 20
+SKIP = {".git", "node_modules", "__pycache__", ".venv"}
+
+
+def safe(s):
+    return "".join(c if c.isprintable() or c == "\t" else "?" for c in s)
+
+
+def walk(paths):
+    for p in paths:
+        if os.path.islink(p):
+            print("sa-sub: skipped symlink: %s" % safe(p), file=sys.stderr)
+        elif os.path.isdir(p):
+            for base, dirs, files in os.walk(p):
+                dirs[:] = sorted(d for d in dirs if d not in SKIP)
+                for f in sorted(files):
+                    q = os.path.join(base, f)
+                    if not os.path.islink(q):
+                        yield q
+        elif os.path.exists(p):
+            yield p
+        else:
+            raise OSError("no such file: %s" % p)
+
+
+def read_text(path):
+    st = os.stat(path)
+    if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_BYTES:
+        return None
+    with open(path, "rb") as f:
+        data = f.read()
+    if b"\0" in data:
+        return None
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def replace_file(path, text):
+    mode = stat.S_IMODE(os.stat(path).st_mode)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), prefix=".sa-sub-")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(text.encode("utf-8"))
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-sub", description="Replace text in files. Without --apply only a preview is shown.")
+    p.add_argument("--version", action="version", version="sa-sub " + VERSION)
+    p.add_argument("old")
+    p.add_argument("new")
+    p.add_argument("paths", nargs="+")
+    p.add_argument("-r", "--regex", action="store_true")
+    p.add_argument("--apply", action="store_true", help="write changes")
+    p.add_argument("--backup", action="store_true", help="with --apply keep FILE.bak (never overwritten)")
+    a = p.parse_args(argv)
+    if not a.old:
+        p.error("the search text is empty")
+    try:
+        rx = re.compile(a.old if a.regex else re.escape(a.old))
+        repl = a.new if a.regex else (lambda m: a.new)
+        changes = []
+        for path in walk(a.paths):
+            text = read_text(path)
+            if text is None:
+                continue
+            new, n = rx.subn(repl, text)
+            if new != text:
+                changes.append((path, text, new, n))
+        total = sum(c[3] for c in changes)
+        # check everything before the first write
+        if a.apply and a.backup:
+            for c in changes:
+                if os.path.lexists(c[0] + ".bak"):
+                    raise OSError("backup already exists, nothing changed: %s.bak" % c[0])
+        for path, old, new, n in changes:
+            if a.apply:
+                if a.backup:
+                    with open(path + ".bak", "xb") as f:
+                        f.write(old.encode("utf-8"))
+                replace_file(path, new)
+                print("changed %s (%d)" % (safe(path), n))
+            else:
+                for line in difflib.unified_diff(old.split("\n"), new.split("\n"), path, path, lineterm="", n=1):
+                    print(safe(line))
+        print("%s %d match(es) in %d file(s)%s" % ("Replaced" if a.apply else "Found", total, len(changes),
+              "" if a.apply else "; use --apply to write"))
+        return 0 if changes else 1
+    except (re.error, IndexError) as e:
+        print("sa-sub: bad pattern or replacement: %s" % e, file=sys.stderr)
+        return 2
+    except OSError as e:
+        print("sa-sub: %s" % safe(str(e)), file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

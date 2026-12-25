@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": 1560,
+  "name": "sha256-manifest-tool",
+  "version": "0.1.0",
+  "category": "Defensive Security & Integrity",
+  "entrypoint": "sha256_manifest_tool:main",
+  "runtime": "python>=3.11",
+  "dependencies": []
+}

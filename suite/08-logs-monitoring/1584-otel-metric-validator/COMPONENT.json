@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1584,
+  "name": "otel-metric-validator",
+  "language": "python",
+  "entrypoint": "otel_metric_validator.py",
+  "description": "Validate a JSON list of OpenTelemetry-like metric records for required fields and basic types.",
+  "dependencies": []
+}

@@ -1,0 +1,33 @@
+{
+  "package_id": 1509,
+  "name": "kubernetes-manifest-auditor",
+  "stable_identifier": "org.sa4c.portfolio-b.kubernetes-manifest-auditor",
+  "version": "0.1.0",
+  "category": "Defensive Cybersecurity Applications",
+  "description": "Inspect JSON-encoded Kubernetes workload manifests for privileged containers, root execution, host networking, host paths, and missing resource limits.",
+  "license": "MIT",
+  "dependencies": [],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "architecture_compatibility": [
+    "any"
+  ],
+  "installation_metadata": {
+    "format_status": "PROVISIONAL",
+    "manager": "Portfolio A manager contract pending"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m kubernetes_manifest_auditor",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

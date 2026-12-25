@@ -1,0 +1,11 @@
+{
+  "package_id": 1648,
+  "name": "http-link-status-cache",
+  "version": "0.1.0",
+  "language": "python",
+  "runtime": "python>=3.10",
+  "dependencies": [],
+  "entrypoint": "python -m http_link_status_cache",
+  "integration_status": "PROVISIONAL",
+  "description": "Validate URL syntax and maintain a local cache of supplied status observations."
+}

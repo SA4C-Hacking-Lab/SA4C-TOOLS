@@ -1,0 +1,32 @@
+{
+  "package_id": 1532,
+  "name": "webhook-signature-verifier",
+  "stable_identifier": "org.sa4c.portfolio-b.webhook-signature-verifier",
+  "version": "0.1.0",
+  "category": "Web & API Engineering Applications",
+  "description": "Verify locally supplied webhook payload signatures using HMAC-SHA256; never sends payloads over a network.",
+  "license": "MIT",
+  "dependencies": [],
+  "architecture_compatibility": [
+    "any"
+  ],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "installation_metadata": {
+    "format_status": "PROVISIONAL"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m webhook_signature_verifier",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

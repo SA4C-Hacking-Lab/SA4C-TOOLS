@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1574,
+  "name": "csv-encoding-detector",
+  "language": "python",
+  "entrypoint": "csv_encoding_detector.py",
+  "description": "Estimate common text encodings for CSV files using BOM and strict decoding.",
+  "dependencies": []
+}

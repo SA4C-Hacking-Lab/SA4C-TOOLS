@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": 1655,
+  "name": "npm-lockfile-metadata-auditor",
+  "title": "npm lockfile metadata auditor",
+  "description": "Check package-lock.json format version, root package metadata, and dependency sections.",
+  "category": "defensive-development-tooling",
+  "language": "Python",
+  "entrypoint": "python -m npm_lockfile_metadata_auditor",
+  "status": "provisional",
+  "integration": "Portfolio B; validate against Portfolio A registry/schema before integration",
+  "capabilities": [
+    "Lockfile version presence/type",
+    "packages object check",
+    "dependencies object check"
+  ],
+  "limitations": "Structural preflight, not a full npm lockfile schema validator. It does not resolve or install packages."
+}

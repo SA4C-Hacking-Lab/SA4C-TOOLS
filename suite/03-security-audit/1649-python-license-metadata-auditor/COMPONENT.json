@@ -1,0 +1,11 @@
+{
+  "package_id": 1649,
+  "name": "python-license-metadata-auditor",
+  "version": "0.1.0",
+  "language": "python",
+  "runtime": "python>=3.10",
+  "dependencies": [],
+  "entrypoint": "python -m python_license_metadata_auditor",
+  "integration_status": "PROVISIONAL",
+  "description": "Inspect Python project license metadata in pyproject.toml."
+}

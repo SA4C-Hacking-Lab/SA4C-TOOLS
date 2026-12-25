@@ -1,0 +1,25 @@
+{
+  "package_id": 1632,
+  "name": "python-ast-complexity-report",
+  "stable_identifier": "org.sa4c.portfolio-b.python-ast-complexity-report",
+  "version": "0.1.0",
+  "category": "Programming, Data Engineering & DevOps Tools",
+  "description": "Report Python function and class complexity indicators using the AST module.",
+  "license": "MIT",
+  "dependencies": [],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "architecture_compatibility": [
+    "any"
+  ],
+  "installation_metadata": {
+    "format_status": "PROVISIONAL",
+    "manager": "Portfolio A manager contract pending"
+  },
+  "execution_entry_point": "python -m python_ast_complexity_report",
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1628,
+  "name": "csv-foreign-key-validator",
+  "language": "python",
+  "entrypoint": "python csv_foreign_key_validator.py",
+  "description": "Validate child CSV references against a parent CSV key column.",
+  "dependencies": []
+}

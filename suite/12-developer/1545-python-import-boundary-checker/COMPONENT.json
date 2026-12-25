@@ -1,0 +1,32 @@
+{
+  "package_id": 1545,
+  "name": "python-import-boundary-checker",
+  "stable_identifier": "org.sa4c.portfolio-b.python-import-boundary-checker",
+  "version": "0.1.0",
+  "category": "Programming & Development Applications",
+  "description": "Check Python imports against configurable allowed top-level module boundaries.",
+  "license": "MIT",
+  "dependencies": [],
+  "architecture_compatibility": [
+    "any"
+  ],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "installation_metadata": {
+    "format_status": "PROVISIONAL"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m python_import_boundary_checker",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

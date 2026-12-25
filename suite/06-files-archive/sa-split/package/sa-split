@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""sa-split: split a big file into parts and join them with checksums."""
+import argparse, hashlib, json, os, signal, sys
+
+VERSION = "1.0.0"
+BLOCK = 1 << 20
+
+
+def split(path, size, outdir):
+    name = os.path.basename(path)
+    manifest = os.path.join(outdir, name + ".parts.json")
+    total, parts, made = hashlib.sha256(), [], []
+    try:
+        with open(path, "rb") as src:
+            while True:
+                first = src.read(min(BLOCK, size))
+                if not first:
+                    break
+                part = "%s.%04d" % (name, len(parts) + 1)
+                h, left, block = hashlib.sha256(), size, first
+                with open(os.path.join(outdir, part), "xb") as out:
+                    made.append(out.name)
+                    while block:
+                        out.write(block)
+                        h.update(block)
+                        total.update(block)
+                        left -= len(block)
+                        block = src.read(min(BLOCK, left)) if left else b""
+                parts.append({"name": part, "sha256": h.hexdigest()})
+                if len(parts) > 9999:
+                    raise OSError("more than 9999 parts; use a bigger size")
+        with open(manifest, "x", encoding="utf-8") as f:
+            json.dump({"name": name, "sha256": total.hexdigest(), "parts": parts}, f, indent=1)
+    except BaseException:
+        for m in made:
+            os.unlink(m)
+        raise
+    return manifest, len(parts)
+
+
+def join(manifest, output):
+    with open(manifest, encoding="utf-8") as f:
+        info = json.load(f)
+    folder = os.path.dirname(os.path.abspath(manifest))
+    names = [p["name"] for p in info["parts"]]
+    if any(os.path.basename(n) != n or n in ("", ".", "..") for n in names + [info["name"]]):
+        raise ValueError("unsafe name in manifest")
+    output = output or os.path.join(folder, info["name"])
+    total = hashlib.sha256()
+    with open(output, "xb") as out:
+        try:
+            for part in info["parts"]:
+                h = hashlib.sha256()
+                with open(os.path.join(folder, part["name"]), "rb") as f:
+                    for block in iter(lambda: f.read(BLOCK), b""):
+                        h.update(block)
+                        total.update(block)
+                        out.write(block)
+                if h.hexdigest() != part["sha256"]:
+                    raise ValueError("damaged part: %s" % part["name"])
+            if total.hexdigest() != info["sha256"]:
+                raise ValueError("whole-file checksum differs")
+        except BaseException:
+            os.unlink(output)
+            raise
+    return output
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-split", description="Nothing is ever overwritten.")
+    p.add_argument("--version", action="version", version="sa-split " + VERSION)
+    sub = p.add_subparsers(dest="action", required=True)
+    s = sub.add_parser("split")
+    s.add_argument("file")
+    s.add_argument("-s", "--size", type=int, default=100, help="MB per part")
+    s.add_argument("--bytes", type=int, help="bytes per part instead")
+    s.add_argument("-d", "--dir", default=".")
+    j = sub.add_parser("join")
+    j.add_argument("manifest")
+    j.add_argument("-o", "--output")
+    a = p.parse_args(argv)
+    try:
+        if a.action == "split":
+            size = a.bytes if a.bytes is not None else a.size << 20
+            if size < 1:
+                p.error("part size must be above 0")
+            manifest, count = split(a.file, size, a.dir)
+            print("%d part(s), manifest %s" % (count, manifest))
+        else:
+            print("verified %s" % join(a.manifest, a.output))
+        return 0
+    except (ValueError, KeyError, TypeError) as e:
+        print("sa-split: %s" % e, file=sys.stderr)
+        return 1
+    except OSError as e:
+        print("sa-split: %s" % e, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

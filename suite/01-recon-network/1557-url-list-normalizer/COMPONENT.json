@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": 1557,
+  "name": "url-list-normalizer",
+  "version": "0.1.0",
+  "category": "Web & API Engineering",
+  "entrypoint": "url_list_normalizer:main",
+  "runtime": "python>=3.11",
+  "dependencies": []
+}

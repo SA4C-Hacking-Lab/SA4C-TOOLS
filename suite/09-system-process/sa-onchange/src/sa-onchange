@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""sa-onchange: run a command when files change."""
+import argparse, os, signal, subprocess, sys, time
+
+VERSION = "1.0.0"
+SKIP = {".git", "node_modules", "__pycache__", ".venv"}
+
+
+def snapshot(paths):
+    seen = {}
+    for root in paths:
+        if os.path.isdir(root):
+            files = []
+            for base, dirs, names in os.walk(root):
+                dirs[:] = [d for d in dirs if d not in SKIP]
+                files += [os.path.join(base, n) for n in names]
+        else:
+            files = [root]
+        for f in files:
+            try:
+                st = os.stat(f)
+                seen[f] = (st.st_mtime_ns, st.st_size, st.st_ino)
+            except OSError:
+                pass
+    return seen
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-onchange", description="sa-onchange [options] PATH... -- COMMAND...")
+    p.add_argument("--version", action="version", version="sa-onchange " + VERSION)
+    p.add_argument("-n", "--interval", type=float, default=0.5)
+    p.add_argument("-c", "--count", type=int, default=0, help="stop after this many runs")
+    p.add_argument("--initial", action="store_true", help="also run once at start")
+    argv = sys.argv[1:] if argv is None else argv
+    cut = argv.index("--") if "--" in argv else len(argv)
+    p.add_argument("paths", nargs="*")
+    a = p.parse_args(argv[:cut])
+    cmd = argv[cut + 1:]
+    if not a.paths or not cmd or not 0.05 <= a.interval <= 3600 or a.count < 0:
+        p.error("give paths, then -- and a command")
+    missing = [x for x in a.paths if not os.path.exists(x)]
+    if missing:
+        print("sa-onchange: no such path: %s" % missing[0], file=sys.stderr)
+        return 2
+    runs, last, pending = 0, snapshot(a.paths), a.initial
+    try:
+        print("watching %d file(s)" % len(last), file=sys.stderr, flush=True)
+        while True:
+            if pending:
+                code = subprocess.call(cmd)
+                runs += 1
+                print("sa-onchange: exit %d" % code, file=sys.stderr, flush=True)
+                if a.count and runs >= a.count:
+                    return 0
+                # files written by the command itself must not start it again
+                last, pending = snapshot(a.paths), False
+            time.sleep(a.interval)
+            now = snapshot(a.paths)
+            if now != last:
+                while True:  # wait until the writing stops
+                    time.sleep(a.interval)
+                    again = snapshot(a.paths)
+                    if again == now:
+                        break
+                    now = again
+                last, pending = now, True
+    except KeyboardInterrupt:
+        return 130
+    except OSError as e:
+        print("sa-onchange: cannot run command: %s" % e, file=sys.stderr)
+        return 127
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

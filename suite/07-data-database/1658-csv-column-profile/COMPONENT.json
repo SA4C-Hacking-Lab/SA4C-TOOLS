@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": 1658,
+  "name": "csv-column-profile",
+  "title": "CSV column profiler",
+  "description": "Summarize CSV columns with row counts, missing values, distinct counts, and sample values.",
+  "category": "defensive-development-tooling",
+  "language": "Python",
+  "entrypoint": "python -m csv_column_profile",
+  "status": "provisional",
+  "integration": "Portfolio B; validate against Portfolio A registry/schema before integration",
+  "capabilities": [
+    "Row and column summary",
+    "Missing-value counts",
+    "Distinct-value lower bound",
+    "Sample values and JSON output"
+  ],
+  "limitations": "Distinct counts are capped at 100,000 unique values per column to bound memory; reported count is a lower bound after the cap."
+}

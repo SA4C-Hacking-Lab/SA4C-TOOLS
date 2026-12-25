@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": 1565,
+  "name": "shell-script-policy-checker",
+  "version": "0.1.0",
+  "category": "Defensive Cybersecurity Applications",
+  "entrypoint": "shell_script_policy_checker:main",
+  "runtime": "python>=3.11",
+  "dependencies": []
+}

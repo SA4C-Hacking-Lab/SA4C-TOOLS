@@ -1,0 +1,11 @@
+{
+  "package_id": 1650,
+  "name": "release-version-consistency-checker",
+  "version": "0.1.0",
+  "language": "python",
+  "runtime": "python>=3.10",
+  "dependencies": [],
+  "entrypoint": "python -m release_version_consistency_checker",
+  "integration_status": "PROVISIONAL",
+  "description": "Compare version declarations across common project metadata files."
+}

@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""sa-docgen: Markdown documentation from comments in scripts."""
+import argparse, ast, os, re, signal, sys
+
+VERSION = "1.0.0"
+MAX_BYTES = 2 << 20
+
+
+def comment_block(lines, end):
+    """The '#' lines directly above line index `end`."""
+    out = []
+    i = end - 1
+    while i >= 0 and lines[i].lstrip().startswith("#") and not lines[i].startswith("#!"):
+        out.append(re.sub(r"^\s*# ?", "", lines[i]))
+        i -= 1
+    return "\n".join(out[::-1]).strip()
+
+
+def header(lines):
+    i = 0
+    while i < len(lines) and (lines[i].startswith("#!") or "coding:" in lines[i] or not lines[i].strip()):
+        i += 1
+    out = []
+    while i < len(lines) and lines[i].startswith("#"):
+        out.append(re.sub(r"^# ?", "", lines[i]))
+        i += 1
+    # a block that touches a function belongs to the function
+    if out and i < len(lines) and re.match(r"(function\s+)?[\w:-]+\s*\(\)|function\s|def |class |@", lines[i]):
+        return ""
+    return "\n".join(out).strip()
+
+
+def python_items(text):
+    tree = ast.parse(text)
+    lines = text.split("\n")
+    items = []
+
+    def walk(body, prefix):
+        for node in body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and not node.name.startswith("_"):
+                if isinstance(node, ast.ClassDef):
+                    title = "class %s%s" % (prefix, node.name)
+                else:
+                    title = "%s%s(%s)" % (prefix, node.name, ast.unparse(node.args))
+                first = min([node.lineno] + [d.lineno for d in node.decorator_list])
+                items.append((title, ast.get_docstring(node) or comment_block(lines, first - 1)))
+                if isinstance(node, ast.ClassDef):
+                    walk(node.body, node.name + ".")
+
+    walk(tree.body, "")
+    return ast.get_docstring(tree) or header(lines), items
+
+
+def shell_items(text):
+    lines = text.split("\n")
+    items = []
+    for i, line in enumerate(lines):
+        m = re.match(r"\s*(?:function\s+([\w:-]+)(?:\s*\(\))?|([\w:-]+)\s*\(\))\s*(\{|\(|$)", line)
+        if m:
+            name = m.group(1) or m.group(2)
+            if not name.startswith("_"):
+                items.append((name + "()", comment_block(lines, i)))
+    return header(lines), items
+
+
+def document(path):
+    with open(path, "rb") as f:
+        data = f.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise ValueError("file is larger than 2 MB")
+    text = data.decode("utf-8-sig").replace("\r\n", "\n")
+    first = text.split("\n", 1)[0]
+    if path.endswith(".py") or (first.startswith("#!") and "python" in first):
+        intro, items = python_items(text)
+    elif path.endswith((".sh", ".bash")) or (first.startswith("#!") and re.search(r"\b(ba|z|da)?sh\b", first)):
+        intro, items = shell_items(text)
+    else:
+        raise ValueError("only Python and shell scripts")
+    out = ["## %s" % os.path.basename(path)]
+    if intro:
+        out.append(intro)
+    for title, doc in items:
+        out.append("### `%s`" % title)
+        out.append(doc or "_No description._")
+    missing = sum(not doc for _, doc in items)
+    return "\n\n".join(out) + "\n", missing
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-docgen", description="Scripts are read, never run.")
+    p.add_argument("--version", action="version", version="sa-docgen " + VERSION)
+    p.add_argument("files", nargs="+")
+    p.add_argument("-o", "--output", help="new file (default: standard output)")
+    p.add_argument("--strict", action="store_true", help="exit 1 if a function has no description")
+    a = p.parse_args(argv)
+    parts, missing, failed = [], 0, False
+    for path in a.files:
+        try:
+            text, count = document(path)
+            parts.append(text)
+            missing += count
+        except (OSError, ValueError, SyntaxError, RecursionError) as e:
+            print("sa-docgen: %s: %s" % (path, e), file=sys.stderr)
+            failed = True
+    if failed:
+        return 2
+    result = "\n".join(parts).encode("utf-8")
+    try:
+        if a.output:
+            with open(a.output, "xb") as f:
+                f.write(result)
+        else:
+            sys.stdout.buffer.write(result)
+    except OSError as e:
+        print("sa-docgen: %s" % e, file=sys.stderr)
+        return 2
+    return 1 if a.strict and missing else 0
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

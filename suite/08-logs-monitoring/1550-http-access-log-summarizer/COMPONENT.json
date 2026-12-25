@@ -1,0 +1,32 @@
+{
+  "package_id": 1550,
+  "name": "http-access-log-summarizer",
+  "stable_identifier": "org.sa4c.portfolio-b.http-access-log-summarizer",
+  "version": "0.1.0",
+  "category": "Web & API Engineering Applications",
+  "description": "Summarize common/combined-style HTTP access logs by status code, path and client address.",
+  "license": "MIT",
+  "dependencies": [],
+  "architecture_compatibility": [
+    "any"
+  ],
+  "runtime_requirements": {
+    "python": ">=3.10"
+  },
+  "installation_metadata": {
+    "format_status": "PROVISIONAL"
+  },
+  "integrity": {
+    "algorithm": "SHA-256",
+    "status": "generated-at-archive-time"
+  },
+  "execution_entry_point": "python -m http_access_log_summarizer",
+  "configuration_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "integration_contract": {
+    "status": "PROVISIONAL",
+    "document": "INTEGRATION.md"
+  }
+}

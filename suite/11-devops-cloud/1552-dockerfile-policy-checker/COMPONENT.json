@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": 1552,
+  "name": "dockerfile-policy-checker",
+  "version": "0.1.0",
+  "category": "Cloud & DevOps",
+  "entrypoint": "dockerfile_policy_checker:main",
+  "runtime": "python>=3.11",
+  "dependencies": []
+}

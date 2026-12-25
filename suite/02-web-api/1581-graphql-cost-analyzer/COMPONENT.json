@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1581,
+  "name": "graphql-cost-analyzer",
+  "language": "python",
+  "entrypoint": "graphql_cost_analyzer.py",
+  "description": "Estimate GraphQL query complexity from a query document using configurable field and list multipliers.",
+  "dependencies": []
+}

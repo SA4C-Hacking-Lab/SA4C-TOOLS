@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1604,
+  "name": "postgres-explain-json-report",
+  "language": "python",
+  "entrypoint": "postgres_explain_json_report.py",
+  "description": "Summarize PostgreSQL EXPLAIN (FORMAT JSON) plan node types, costs, and sequential scans.",
+  "dependencies": []
+}

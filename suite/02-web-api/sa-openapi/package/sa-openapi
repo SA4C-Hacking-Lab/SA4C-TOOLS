@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""sa-openapi: basic checks and endpoint summary of an OpenAPI file."""
+import argparse, json, re, signal, sys
+
+VERSION = "1.0.0"
+METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
+
+
+def load(path):
+    with open(path, encoding="utf-8-sig") as f:
+        text = f.read(5 << 20)
+    if path.endswith((".yml", ".yaml")):
+        try:
+            import yaml
+        except ImportError:
+            raise ValueError("YAML needs the python-yaml package; or use JSON")
+        try:
+            return yaml.safe_load(text)
+        except yaml.YAMLError as e:
+            raise ValueError("bad YAML: %s" % e)
+    return json.loads(text)
+
+
+def resolve(doc, node):
+    if isinstance(node, dict) and str(node.get("$ref", "")).startswith("#/"):
+        target = doc
+        for key in node["$ref"][2:].split("/"):
+            key = key.replace("~1", "/").replace("~0", "~")
+            target = target.get(key) if isinstance(target, dict) else None
+        return target if isinstance(target, dict) else {}
+    return node if isinstance(node, dict) else {}
+
+
+def check(doc):
+    if not isinstance(doc, dict) or not (str(doc.get("openapi", "")).startswith("3.") or str(doc.get("swagger", "")) == "2.0"):
+        raise ValueError("not an OpenAPI 3 or Swagger 2 document")
+    problems, rows, ids = [], [], set()
+    info = doc.get("info") or {}
+    for key in ("title", "version"):
+        if not info.get(key):
+            problems.append("info.%s is missing" % key)
+    for path, item in (doc.get("paths") or {}).items():
+        if str(path).startswith("x-"):
+            continue
+        if not str(path).startswith("/"):
+            problems.append("path must start with /: %s" % path)
+        item = resolve(doc, item)
+        for method in METHODS:
+            if method not in item:
+                continue
+            op = item[method] or {}
+            label = "%s %s" % (method.upper(), path)
+            rows.append((label, op.get("summary", "")))
+            if not op.get("responses"):
+                problems.append("%s: no responses" % label)
+            ident = op.get("operationId")
+            if ident:
+                if ident in ids:
+                    problems.append("%s: duplicate operationId %s" % (label, ident))
+                ids.add(ident)
+            params = [resolve(doc, x) for x in (item.get("parameters") or []) + (op.get("parameters") or [])]
+            declared = {x.get("name") for x in params if x.get("in") == "path"}
+            for name in re.findall(r"\{([^}]+)\}", str(path)):
+                if name not in declared:
+                    problems.append("%s: path parameter {%s} is not declared" % (label, name))
+    return rows, problems
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-openapi", description="Basic checks, not full schema validation.")
+    p.add_argument("--version", action="version", version="sa-openapi " + VERSION)
+    p.add_argument("file")
+    a = p.parse_args(argv)
+    try:
+        rows, problems = check(load(a.file))
+    except (OSError, ValueError, TypeError, AttributeError, RecursionError) as e:
+        print("sa-openapi: %s" % e, file=sys.stderr)
+        return 2
+    for label, summary in rows:
+        print("%-30s %s" % (label, summary))
+    for text in problems:
+        print("problem: %s" % text)
+    print("%d endpoint(s), %d problem(s)" % (len(rows), len(problems)))
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

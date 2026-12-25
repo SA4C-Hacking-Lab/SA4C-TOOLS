@@ -1,0 +1,331 @@
+#!/usr/bin/env python3
+"""sa-rename: rename many files safely. Shows a preview first; every change can be undone."""
+import argparse, fnmatch, json, os, re, secrets, sys, time
+
+VERSION = "1.0.0"
+LOG_PREFIX = ".sa-rename-undo-"
+TMP_PREFIX = ".sa-rename-tmp-"
+NUMBER = re.compile(r"\{n(?::0?(\d+)d)?\}")
+
+
+class RenameError(Exception):
+    pass
+
+
+def safe(text):
+    return "".join(c if c.isprintable() else "?" for c in str(text))
+
+
+def check_name(name):
+    if not name or name in (".", ".."):
+        raise RenameError("the new name would be empty or '%s'" % name)
+    if "/" in name or "\0" in name or any(ord(c) < 32 for c in name):
+        raise RenameError("new name %r has a slash or a control character" % safe(name))
+    if len(name.encode("utf-8")) > 255:
+        raise RenameError("new name is longer than 255 bytes: %s..." % safe(name[:30]))
+    if name.startswith((LOG_PREFIX, TMP_PREFIX)):
+        raise RenameError("names starting with %s are reserved" % LOG_PREFIX[:-6])
+
+
+def apply_ops(stem, ext, ops, counter):
+    for op, value in ops:
+        if op == "replace":
+            stem = stem.replace(value[0], value[1])
+        elif op == "regex":
+            try:
+                stem = re.sub(value[0], value[1], stem)
+            except (re.error, IndexError) as e:
+                raise RenameError("bad regular expression or replacement: %s" % e)
+        elif op == "lower":
+            stem, ext = stem.lower(), ext.lower() if value == "full" else ext
+        elif op == "upper":
+            stem, ext = stem.upper(), ext.upper() if value == "full" else ext
+        elif op == "spaces":
+            stem = re.sub(r"\s+", "_", stem.strip())
+        elif op == "prefix":
+            stem = value + stem
+        elif op == "suffix":
+            stem = stem + value
+        elif op == "number":
+            stem = NUMBER.sub(lambda m: str(counter).zfill(int(m.group(1) or 0)), value)
+    return stem, ext
+
+
+def candidates(root, recursive, dirs, hidden, match):
+    """Yield (directory, name, is_dir) for everything that may be renamed."""
+    for base, subdirs, names in os.walk(root):
+        subdirs[:] = sorted(d for d in subdirs if not os.path.islink(os.path.join(base, d)) and (hidden or not d.startswith(".")))
+        entries = [(n, False) for n in names] + ([(d, True) for d in subdirs] if dirs else [])
+        for name, is_dir in sorted(entries, key=lambda e: e[0].casefold()):
+            if name.startswith((LOG_PREFIX, TMP_PREFIX)) or (name.startswith(".") and not hidden):
+                continue
+            if match and not fnmatch.fnmatchcase(name, match):
+                continue
+            yield base, name, is_dir
+        if not recursive:
+            break
+
+
+def make_plan(root, ops, full, recursive, dirs, hidden, match, start):
+    groups, counter = {}, start
+    for base, name, is_dir in candidates(root, recursive, dirs, hidden, match):
+        stem, ext = (name, "") if (full or is_dir) else os.path.splitext(name)
+        use_full = "full" if full else "stem"
+        ops_now = [(o, use_full if o in ("lower", "upper") else v) for o, v in ops]
+        new_stem, new_ext = apply_ops(stem, ext, ops_now, counter)
+        new = new_stem + new_ext
+        counter += 1
+        if new != name:
+            check_name(new)
+            groups.setdefault(base, []).append({"old": name, "new": new, "is_dir": is_dir})
+    return groups
+
+
+def check_group(folder, pairs):
+    """pairs: [(from, to)]. Raise if any result would collide or overwrite something."""
+    seen = {}
+    for src, dst in pairs:
+        key = dst.casefold()
+        if key in seen:
+            raise RenameError("%s and %s would both become %s in %s" % (safe(seen[key]), safe(src), safe(dst), safe(folder)))
+        seen[key] = src
+    leaving = {src for src, _ in pairs}  # exact names that are moved away first
+    listing = _listing(folder)
+    for src, dst in pairs:
+        if dst == src or dst in leaving:
+            continue
+        blocking = [n for n in listing if n.casefold() == dst.casefold() and n not in leaving]
+        if blocking or os.path.lexists(os.path.join(folder, dst)):
+            raise RenameError("%s already exists in %s; refusing to overwrite it" % (safe(blocking[0] if blocking else dst), safe(folder)))
+
+
+def _listing(folder):
+    try:
+        return os.listdir(folder)
+    except OSError:
+        return []
+
+
+def ordered(groups, root):
+    """Deepest folders first, so a folder is renamed after what is inside it."""
+    def depth(folder):
+        rel = os.path.relpath(folder, root)
+        return 0 if rel == "." else len(rel.split(os.sep))
+
+    return sorted(groups, key=lambda d: (-depth(d), d))
+
+
+def move(folder, src, dst):
+    if os.path.lexists(os.path.join(folder, dst)):
+        raise RenameError("%s appeared in %s; stopping so nothing is overwritten" % (safe(dst), safe(folder)))
+    os.rename(os.path.join(folder, src), os.path.join(folder, dst))
+
+
+def locate(folder, e, news, done):
+    """Where is the item that this entry renamed?
+    A temporary name is always ours (nobody else makes those). A file under the new name is ours after a finished run;
+    after an interrupted run it is ours only when the old name is free, otherwise it belongs to someone else."""
+    if os.path.lexists(os.path.join(folder, e["tmp"])):
+        return e["tmp"]
+    if os.path.lexists(os.path.join(folder, e["new"])):
+        if done or not os.path.lexists(os.path.join(folder, e["old"])) or e["old"] in news:
+            return e["new"]
+    return None
+
+
+def group_folder(root, group, prefer_after=False):
+    options = [group["dir"]] if not prefer_after else [group.get("after", group["dir"]), group["dir"]]
+    for option in options:
+        path = root if option == "." else os.path.join(root, *option.split("/"))
+        if os.path.isdir(path):
+            return path
+    return None
+
+
+def revert(root, log):
+    """Put everything back. Safe to run after a crash: it finds each item under its new or temporary name."""
+    for group in reversed(log["groups"]):
+        folder = group_folder(root, group)
+        if folder is None:
+            raise RenameError("folder %s is missing" % safe(group["dir"]))
+        news = {e["new"] for e in group["entries"]}
+        pending = []
+        for e in group["entries"]:
+            where = locate(folder, e, news, log.get("state") == "done")
+            if where is None and not os.path.lexists(os.path.join(folder, e["old"])):
+                raise RenameError("%s is missing from %s" % (safe(e["new"]), safe(folder)))
+            if where is not None:
+                pending.append((where, e))
+        for where, e in pending:
+            if where != e["tmp"]:
+                move(folder, where, e["tmp"])
+        for _, e in pending:
+            move(folder, e["tmp"], e["old"])
+
+
+def preflight_undo(root, log):
+    for group in log["groups"]:
+        # parents may still carry their new names, so look where the folder is after the rename first
+        folder = group_folder(root, group, prefer_after=True)
+        if folder is None:
+            raise RenameError("cannot undo: folder %s is no longer there" % safe(group.get("after", group["dir"])))
+        news = {e["new"] for e in group["entries"]}
+        pairs = []
+        for e in group["entries"]:
+            here = locate(folder, e, news, log.get("state") == "done")
+            if here is None and not os.path.lexists(os.path.join(folder, e["old"])):
+                raise RenameError("cannot undo: %s is no longer in %s" % (safe(e["new"]), safe(folder)))
+            if here is not None:
+                pairs.append((here, e["old"]))
+        check_group(folder, pairs)
+
+
+def execute(root, groups):
+    log = {"format": "sa-rename", "version": 1, "root": root, "state": "running", "groups": []}
+    token = secrets.token_hex(3)
+    index = 0
+    renamed_dirs = {}
+    for folder, items in groups.items():
+        for e in items:
+            if e.get("is_dir"):
+                renamed_dirs[(os.path.relpath(folder, root).replace(os.sep, "/"), e["old"])] = e["new"]
+
+    def after(rel):
+        """Where a folder lives once all renames are done (its parents may have new names)."""
+        if rel == ".":
+            return "."
+        out, prefix = [], []
+        for part in rel.split("/"):
+            out.append(renamed_dirs.get(("/".join(prefix) or ".", part), part))
+            prefix.append(part)
+        return "/".join(out)
+
+    for folder in ordered(groups, root):
+        entries = []
+        for e in groups[folder]:
+            index += 1
+            entries.append({"old": e["old"], "new": e["new"], "tmp": "%s%s-%d" % (TMP_PREFIX, token, index)})
+        rel = os.path.relpath(folder, root).replace(os.sep, "/")
+        log["groups"].append({"dir": rel, "after": after(rel), "entries": entries})
+    name = "%s%s-%s.json" % (LOG_PREFIX, time.strftime("%Y%m%d-%H%M%S", time.gmtime()), token)
+    path = os.path.join(root, name)
+    def save():
+        with open(path + ".part", "w", encoding="utf-8") as f:
+            json.dump(log, f, ensure_ascii=False)
+        os.replace(path + ".part", path)
+
+    save()
+    try:
+        for group in log["groups"]:
+            folder = os.path.join(root, *group["dir"].split("/")) if group["dir"] != "." else root
+            for e in group["entries"]:
+                move(folder, e["old"], e["tmp"])
+            for e in group["entries"]:
+                move(folder, e["tmp"], e["new"])
+        log["state"] = "done"
+        save()
+    except BaseException as error:
+        try:
+            revert(root, log)
+        except (RenameError, OSError) as second:
+            raise RenameError("%s; and putting things back failed (%s). Run: sa-rename --undo %s" % (error, second, safe(root)))
+        os.remove(path)
+        if isinstance(error, KeyboardInterrupt):
+            raise RenameError("stopped; everything was put back")
+        raise RenameError("%s; everything was put back" % error)
+    return name
+
+
+def find_log(root, wanted):
+    logs = sorted(n for n in os.listdir(root) if n.startswith(LOG_PREFIX) and n.endswith(".json"))
+    if wanted:
+        if wanted not in logs:
+            raise RenameError("no such undo file: %s" % safe(wanted))
+        return wanted
+    if not logs:
+        raise RenameError("nothing to undo in %s" % safe(root))
+    return logs[-1]
+
+
+class Op(argparse.Action):
+    """Remember operations in the order they were typed."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        ops = list(getattr(namespace, "ops", None) or [])  # a fresh list each time: no state shared between runs
+        ops.append((self.dest, values if self.nargs not in (0, None) or self.const is None else self.const))
+        namespace.ops = ops
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(
+        prog="sa-rename", description="Rename many files. Without --apply it only shows what would happen.",
+        epilog="Operations run in the order typed, on the name without its extension (use --full to include it). "
+               "Exit codes: 0 ok, 2 refused or error.")
+    p.add_argument("folder", nargs="?", default=".")
+    p.set_defaults(ops=[])
+    p.add_argument("--replace", nargs=2, metavar=("OLD", "NEW"), action=Op, help="replace text")
+    p.add_argument("--regex", nargs=2, metavar=("PATTERN", "REPL"), action=Op, help="regular-expression replace (\\1 for groups)")
+    p.add_argument("--lower", nargs=0, action=Op, const="stem", help="lowercase")
+    p.add_argument("--upper", nargs=0, action=Op, const="stem", help="uppercase")
+    p.add_argument("--spaces", nargs=0, action=Op, const=True, help="spaces become _")
+    p.add_argument("--prefix", metavar="TEXT", action=Op)
+    p.add_argument("--suffix", metavar="TEXT", action=Op, help="added before the extension")
+    p.add_argument("--number", metavar="TEMPLATE", action=Op, help="whole new name, e.g. 'photo_{n:03d}'")
+    p.add_argument("--start", type=int, default=1, help="first number for --number")
+    p.add_argument("--match", metavar="GLOB", help="only names matching GLOB")
+    p.add_argument("-r", "--recursive", action="store_true")
+    p.add_argument("--dirs", action="store_true", help="rename folders too")
+    p.add_argument("--hidden", action="store_true", help="include names starting with a dot")
+    p.add_argument("--full", action="store_true", help="operate on the whole name, extension included")
+    p.add_argument("--apply", action="store_true", help="really rename")
+    p.add_argument("--undo", action="store_true", help="revert the last --apply in FOLDER")
+    p.add_argument("--log", metavar="NAME", help="with --undo: which undo file")
+    p.add_argument("--version", action="version", version="sa-rename " + VERSION)
+    a = p.parse_args(argv)
+    root = os.path.abspath(a.folder)
+    try:
+        if not os.path.isdir(root):
+            raise RenameError("not a folder: %s" % safe(a.folder))
+        if a.undo:
+            name = find_log(root, a.log)
+            with open(os.path.join(root, name), encoding="utf-8") as f:
+                log = json.load(f)
+            if log.get("format") != "sa-rename" or log.get("root") != root:
+                raise RenameError("this undo file belongs to another folder or is not valid")
+            preflight_undo(root, log)
+            try:
+                revert(root, log)
+            except (RenameError, OSError) as e:
+                raise RenameError("%s. Nothing is lost: items are under their old or temporary (%s...) names. "
+                                  "Fix the cause and run the same undo again to finish." % (e, TMP_PREFIX))
+            os.rename(os.path.join(root, name), os.path.join(root, name + ".undone"))
+            print("undone: %d item(s) restored" % sum(len(g["entries"]) for g in log["groups"]))
+            return 0
+        for text in (v for o, v in a.ops if o == "number" and isinstance(v, str)):
+            if NUMBER.sub("", text).count("{") or NUMBER.sub("", text).count("}"):
+                raise RenameError("--number allows only {n} or {n:03d}")
+        if not a.ops:
+            raise RenameError("give at least one operation, e.g. --lower or --replace OLD NEW (see --help)")
+        groups = make_plan(root, a.ops, a.full, a.recursive, a.dirs, a.hidden, a.match, a.start)
+        for folder, items in groups.items():
+            check_group(folder, [(e["old"], e["new"]) for e in items])
+        total = sum(len(v) for v in groups.values())
+        for folder in ordered(groups, root):
+            for e in groups[folder]:
+                print("%s  ->  %s" % (safe(os.path.relpath(os.path.join(folder, e["old"]), root)), safe(e["new"])))
+        if not total:
+            print("nothing to rename")
+            return 0
+        if not a.apply:
+            print("%d item(s) would be renamed. Nothing changed; add --apply to do it." % total)
+            return 0
+        name = execute(root, groups)
+        print("renamed %d item(s). To undo: sa-rename --undo %s   (record: %s)" % (total, safe(a.folder), name))
+    except (RenameError, OSError, ValueError, KeyError, TypeError) as e:
+        print("sa-rename: %s" % safe(e), file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

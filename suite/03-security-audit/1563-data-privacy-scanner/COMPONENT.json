@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": 1563,
+  "name": "data-privacy-scanner",
+  "version": "0.1.0",
+  "category": "Database & Data Engineering Applications",
+  "entrypoint": "data_privacy_scanner:main",
+  "runtime": "python>=3.11",
+  "dependencies": []
+}

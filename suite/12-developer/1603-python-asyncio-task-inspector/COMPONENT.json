@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1603,
+  "name": "python-asyncio-task-inspector",
+  "language": "python",
+  "entrypoint": "python_asyncio_task_inspector.py",
+  "description": "Statically inspect Python source for asyncio task creation and common lifecycle APIs.",
+  "dependencies": []
+}

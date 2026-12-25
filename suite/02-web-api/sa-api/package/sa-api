@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""sa-api: send one API request, or run a collection of them. For APIs you may test."""
+import argparse, http.client, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
+
+VERSION = "1.0.0"
+MAX_BODY = 5 << 20
+SECRET_HEADERS = ("set-cookie", "authorization", "proxy-authorization")
+
+
+class ApiError(Exception):
+    pass
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Redirects are reported, not followed, so credentials never travel elsewhere."""
+
+    def redirect_request(self, *args):
+        return None
+
+
+def send(method, url, headers, body, timeout):
+    if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
+        raise ApiError("URL must start with http:// or https://")
+    start = time.monotonic()
+    try:
+        request = urllib.request.Request(url, data=body, headers=headers, method=method)
+        try:
+            response = urllib.request.build_opener(NoRedirect).open(request, timeout=timeout)
+        except urllib.error.HTTPError as e:
+            response = e
+        with response:
+            data = response.read(MAX_BODY + 1)
+            status, received = response.code, list(response.headers.items())
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        raise ApiError(str(e))
+    return {"status": status, "ms": round((time.monotonic() - start) * 1000), "headers": received,
+            "body": data[:MAX_BODY], "truncated": len(data) > MAX_BODY}
+
+
+def expand(value):
+    """Replace ${SA_API_NAME} from the environment. Other variables are never read."""
+    if isinstance(value, str):
+        def swap(m):
+            name = m.group(1)
+            if not name.startswith("SA_API_"):
+                raise ApiError("only SA_API_* variables are allowed, not %s" % name)
+            if name not in os.environ:
+                raise ApiError("environment variable %s is not set" % name)
+            return os.environ[name]
+        return re.sub(r"\$\{(\w+)\}", swap, value)
+    if isinstance(value, dict):
+        return {k: expand(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [expand(v) for v in value]
+    return value
+
+
+def prepare(item, base):
+    """Turn one collection entry into send() arguments."""
+    item = expand(item)
+    url = item.get("url") or base.rstrip("/") + "/" + item.get("path", "").lstrip("/")
+    headers = {str(k): str(v) for k, v in item.get("headers", {}).items()}
+    body = None
+    if "json" in item:
+        body = json.dumps(item["json"]).encode()
+        headers.setdefault("Content-Type", "application/json")
+    elif "data" in item:
+        body = str(item["data"]).encode()
+    method = item.get("method", "POST" if body is not None else "GET").upper()
+    return method, url, headers, body
+
+
+def run_collection(path, timeout):
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    if not isinstance(data, dict) or not isinstance(data.get("requests"), list) or not data["requests"]:
+        raise ApiError('collection needs a non-empty "requests" list')
+    failed = 0
+    for number, item in enumerate(data["requests"], 1):
+        label = item.get("name", "request %d" % number) if isinstance(item, dict) else "request %d" % number
+        try:
+            if not isinstance(item, dict):
+                raise ApiError("request must be an object")
+            result = send(*prepare(item, expand(data.get("base", ""))), timeout)
+            expect = item.get("expect")
+            ok = result["status"] == expect if expect is not None else result["status"] < 400
+            detail = "%d  %d ms" % (result["status"], result["ms"])
+        except (ApiError, AttributeError, TypeError) as e:
+            ok, detail = False, str(e)
+        failed += not ok
+        print("%-4s %s  %s" % ("PASS" if ok else "FAIL", safe(label), safe(detail)))
+    print("%d passed, %d failed" % (len(data["requests"]) - failed, failed))
+    return 1 if failed else 0
+
+
+def safe(text):
+    return "".join(c if c.isprintable() or c in "\n\t" else repr(c)[1:-1] for c in str(text))
+
+
+def show(result, include):
+    print("HTTP %d  %d ms" % (result["status"], result["ms"]), file=sys.stderr)
+    if include:
+        for name, value in result["headers"]:
+            print(safe("%s: %s" % (name, "***" if name.lower() in SECRET_HEADERS else value)))
+        print()
+    text = result["body"].decode("utf-8", "replace")
+    try:
+        text = json.dumps(json.loads(text), ensure_ascii=False, indent=2)
+    except (ValueError, RecursionError):
+        pass
+    if text:
+        print(safe(text) if sys.stdout.isatty() else text)
+    if result["truncated"]:
+        print("sa-api: body cut at 5 MB", file=sys.stderr)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(
+        prog="sa-api", description="Test APIs you own or are allowed to test.",
+        epilog="Examples: sa-api URL | sa-api URL -X DELETE | sa-api --run tests.json. "
+               "Exit codes: 0 ok, 1 request failed or status 400+, 2 usage error.")
+    p.add_argument("url", nargs="?")
+    p.add_argument("-X", "--method")
+    p.add_argument("-H", "--header", action="append", default=[], metavar="'Name: value'")
+    body = p.add_mutually_exclusive_group()
+    body.add_argument("-d", "--data", help="request body, or @file")
+    body.add_argument("-j", "--json", help="JSON body, or @file")
+    p.add_argument("-i", "--include", action="store_true", help="show response headers")
+    p.add_argument("--run", metavar="FILE", help="run a JSON collection")
+    p.add_argument("--timeout", type=float, default=30.0)
+    p.add_argument("--version", action="version", version="sa-api " + VERSION)
+    a = p.parse_args(argv)
+    if bool(a.url) == bool(a.run):
+        p.error("give either a URL or --run FILE")
+    if not 0 < a.timeout <= 600:
+        p.error("timeout must be 0-600 seconds")
+    if a.run and (a.method or a.header or a.data is not None or a.json is not None):
+        p.error("--run takes its requests from the file")
+    try:
+        if a.run:
+            return run_collection(a.run, a.timeout)
+        headers = {}
+        for line in a.header:
+            name, sep, value = line.partition(":")
+            if not sep or not name.strip():
+                p.error("header must look like 'Name: value'")
+            headers[name.strip()] = value.strip()
+        raw = a.json if a.json is not None else a.data
+        payload = None
+        if raw is not None:
+            if raw.startswith("@"):
+                with open(raw[1:], "rb") as f:
+                    payload = f.read()
+            else:
+                payload = raw.encode()
+            if a.json is not None:
+                json.loads(payload)
+                if not any(k.lower() == "content-type" for k in headers):
+                    headers["Content-Type"] = "application/json"
+        method = (a.method or ("POST" if payload is not None else "GET")).upper()
+        result = send(method, a.url, headers, payload, a.timeout)
+    except (OSError, ValueError) as e:
+        print("sa-api: %s" % safe(e), file=sys.stderr)
+        return 2
+    except ApiError as e:
+        print("sa-api: %s" % safe(e), file=sys.stderr)
+        return 1
+    show(result, a.include)
+    return 1 if result["status"] >= 400 else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

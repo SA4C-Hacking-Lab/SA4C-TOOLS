@@ -1,0 +1,1 @@
+{"id":"T020","name":"sa-git-doctor","version":"1.0.0","package":"sa-git-doctor","arch":"all","depends":["python","git"],"license":"Apache-2.0","third_party":[],"status":"complete-host-tested","device_tested":false}

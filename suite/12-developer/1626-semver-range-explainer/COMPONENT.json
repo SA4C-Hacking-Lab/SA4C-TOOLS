@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": 1626,
+  "name": "semver-range-explainer",
+  "language": "python",
+  "entrypoint": "python semver_range_explainer.py",
+  "description": "Explain common npm-style semver range tokens without resolving packages or contacting registries.",
+  "dependencies": []
+}
