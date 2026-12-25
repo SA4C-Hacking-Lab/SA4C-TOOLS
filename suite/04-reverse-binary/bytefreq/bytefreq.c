@@ -245,7 +245,11 @@ int main(int argc, char **argv) {
     if (all) { top = 256; if (!sort_set) sort_byte = 1; }
 
     g_color = isatty(1) && !no_color && !getenv("NO_COLOR");
+#if defined(__ANDROID__) && __ANDROID_API__ < 26
+    const char *cs = NULL; /* nl_langinfo() needs Android 8; env_says_utf8() covers older */
+#else
     const char *cs = nl_langinfo(CODESET);
+#endif
     {
         const char *term = getenv("TERM");
         int cs_utf8 = cs && (strstr(cs, "UTF-8") || strstr(cs, "utf8") || strstr(cs, "UTF8"));
