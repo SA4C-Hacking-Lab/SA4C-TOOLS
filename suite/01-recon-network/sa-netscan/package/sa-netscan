@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""sa-netscan: discover live hosts and open TCP ports on a network (connect-scan, no root)."""
+import argparse, ipaddress, json, re, socket, sys, time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+VERSION = "1.0.0"
+
+TOP_PORTS = [21, 22, 23, 25, 53, 80, 110, 111, 135, 139, 143, 443, 445, 993,
+             995, 1723, 3306, 3389, 5900, 8080]
+
+PROBE_PORTS = (80, 443, 22, 445, 8080)  # used only for the "is it alive" check
+
+
+class ArgError(Exception):
+    pass
+
+
+def parse_ports(spec):
+    if not spec:
+        return list(TOP_PORTS)
+    out = []
+    for part in spec.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        m = re.fullmatch(r"(\d{1,5})-(\d{1,5})", part)
+        if m:
+            lo, hi = int(m.group(1)), int(m.group(2))
+            if not (0 < lo <= hi < 65536):
+                raise ArgError("bad port range: %r" % part)
+            out.extend(range(lo, hi + 1))
+        elif re.fullmatch(r"\d{1,5}", part):
+            p = int(part)
+            if not (0 < p < 65536):
+                raise ArgError("bad port: %r" % part)
+            out.append(p)
+        else:
+            raise ArgError("bad port spec: %r" % part)
+    seen, uniq = set(), []
+    for p in out:
+        if p not in seen:
+            seen.add(p)
+            uniq.append(p)
+    if not uniq:
+        raise ArgError("no ports given")
+    return uniq
+
+
+def parse_targets(spec):
+    """Expand comma-separated hosts, CIDRs ('10.0.0.0/30') and IP ranges ('10.0.0.1-10.0.0.5')
+    into a flat, de-duplicated list of strings, in the order first seen."""
+    hosts, seen = [], set()
+
+    def add(h):
+        if h not in seen:
+            seen.add(h)
+            hosts.append(h)
+
+    for raw in spec.split(","):
+        part = raw.strip()
+        if not part:
+            continue
+        if "/" in part:
+            try:
+                net = ipaddress.ip_network(part, strict=False)
+            except ValueError as e:
+                raise ArgError("bad CIDR %r: %s" % (part, e))
+            if net.num_addresses > 65536:
+                raise ArgError("%r expands to %d addresses, over the 65536 limit" %
+                                (part, net.num_addresses))
+            for ip in net.hosts() if net.num_addresses > 2 else net:
+                add(str(ip))
+        elif "-" in part and part.count(".") >= 1 and re.fullmatch(r"[\d.]+-[\d.]+", part):
+            start_s, end_s = part.split("-", 1)
+            try:
+                start, end = ipaddress.IPv4Address(start_s), ipaddress.IPv4Address(end_s)
+            except ValueError as e:
+                raise ArgError("bad range %r: %s" % (part, e))
+            if int(end) < int(start):
+                raise ArgError("bad range %r: end before start" % part)
+            if int(end) - int(start) + 1 > 65536:
+                raise ArgError("%r spans over 65536 addresses" % part)
+            for i in range(int(start), int(end) + 1):
+                add(str(ipaddress.IPv4Address(i)))
+        else:
+            add(part)
+    if not hosts:
+        raise ArgError("no targets given")
+    return hosts
+
+
+def probe(host, port, timeout):
+    """Return (open: bool, banner: str|None, error: str|None)."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout) as s:
+            banner = None
+            try:
+                s.settimeout(min(timeout, 0.5))
+                data = s.recv(160)
+                if data:
+                    banner = "".join(c if 32 <= ord(c) < 127 else "." for c in
+                                      data.decode("latin-1")).strip()
+            except OSError:
+                pass
+            return True, banner, None
+    except socket.timeout:
+        return False, None, "timeout"
+    except OSError as e:
+        return False, None, e.strerror or str(e)
+
+
+def scan(hosts, ports, timeout, workers, banners, alive_only_ports):
+    """Yields dict rows as they complete: {host, alive, ports: [{port, open, banner}]}."""
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        host_jobs = {pool.submit(_host_alive, h, alive_only_ports, timeout): h for h in hosts}
+        alive = {}
+        for fut in as_completed(host_jobs):
+            h = host_jobs[fut]
+            alive[h] = fut.result()
+
+        results = {h: {"host": h, "alive": alive[h], "ports": []} for h in hosts}
+        if not any(alive.values()) and len(hosts) > 1:
+            # Nothing answered the quick probe; still port-scan everything rather than
+            # silently reporting zero hosts (the quick probe can be wrong on filtered nets).
+            targets = hosts
+        else:
+            targets = [h for h in hosts if alive[h]] if len(hosts) > 1 else hosts
+
+        port_jobs = {pool.submit(probe, h, p, timeout): (h, p)
+                     for h in targets for p in ports}
+        for fut in as_completed(port_jobs):
+            h, p = port_jobs[fut]
+            is_open, banner, err = fut.result()
+            if is_open:
+                results[h]["ports"].append({"port": p, "banner": banner if banners else None})
+    for h in hosts:
+        results[h]["ports"].sort(key=lambda r: r["port"])
+        yield results[h]
+
+
+def _host_alive(host, probe_ports, timeout):
+    for p in probe_ports:
+        is_open, _, _ = probe(host, p, min(timeout, 1.0))
+        if is_open:
+            return True
+    return False
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(
+        prog="sa-netscan",
+        description="Discover live hosts and open TCP ports (connect-scan; no root, no raw sockets).",
+        epilog="Exit codes: 0 scan completed, 2 usage or argument error.")
+    p.add_argument("targets", help="host, comma list, CIDR (10.0.0.0/24) or range (10.0.0.1-10.0.0.20)")
+    p.add_argument("-p", "--ports", help="e.g. 22,80,443 or 1-1024 (default: top %d common ports)" % len(TOP_PORTS))
+    p.add_argument("--timeout", type=float, default=1.0, help="per-port timeout in seconds (default 1.0)")
+    p.add_argument("--workers", type=int, default=100, help="concurrent connection attempts (default 100)")
+    p.add_argument("--banner", action="store_true", help="grab and print a short banner from open ports")
+    p.add_argument("--json", action="store_true", help="JSON output instead of a table")
+    p.add_argument("--csv-out", metavar="FILE", help="also write results as CSV to FILE")
+    p.add_argument("--open-only", action="store_true", help="omit hosts with no open ports found")
+    p.add_argument("--version", action="version", version="sa-netscan " + VERSION)
+    a = p.parse_args(argv)
+
+    try:
+        hosts = parse_targets(a.targets)
+        ports = parse_ports(a.ports)
+    except ArgError as e:
+        print("sa-netscan: %s" % e, file=sys.stderr)
+        return 2
+    if a.timeout <= 0:
+        print("sa-netscan: --timeout must be positive", file=sys.stderr)
+        return 2
+    if a.workers <= 0:
+        print("sa-netscan: --workers must be positive", file=sys.stderr)
+        return 2
+    if len(hosts) * len(ports) > 2_000_000:
+        print("sa-netscan: %d hosts x %d ports is too large a scan (limit 2,000,000 probes)"
+              % (len(hosts), len(ports)), file=sys.stderr)
+        return 2
+
+    started = time.time()
+    rows = list(scan(hosts, ports, a.timeout, a.workers, a.banner, PROBE_PORTS))
+    elapsed = time.time() - started
+
+    if a.open_only:
+        rows = [r for r in rows if r["ports"]]
+
+    if a.csv_out:
+        import csv
+        with open(a.csv_out, "w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["host", "alive", "port", "banner"])
+            for r in rows:
+                if r["ports"]:
+                    for port_row in r["ports"]:
+                        w.writerow([r["host"], r["alive"], port_row["port"], port_row["banner"] or ""])
+                else:
+                    w.writerow([r["host"], r["alive"], "", ""])
+
+    if a.json:
+        print(json.dumps({"targets": len(hosts), "ports_per_host": len(ports),
+                           "elapsed_s": round(elapsed, 2), "hosts": rows}, indent=2))
+        return 0
+
+    print("sa-netscan: %d host(s), %d port(s) each, %.1fs" % (len(hosts), len(ports), elapsed))
+    for r in rows:
+        status = "up" if r["alive"] or r["ports"] else "no response"
+        print("\n%s  (%s)" % (r["host"], status))
+        if not r["ports"]:
+            print("    no open ports found")
+            continue
+        for port_row in r["ports"]:
+            if a.banner and port_row["banner"]:
+                print("    %5d/tcp open   %s" % (port_row["port"], port_row["banner"]))
+            else:
+                print("    %5d/tcp open" % port_row["port"])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
