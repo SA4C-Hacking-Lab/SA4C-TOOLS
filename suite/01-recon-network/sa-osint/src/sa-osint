@@ -1,430 +1,395 @@
 #!/usr/bin/env python3
-"""sa-osint: public-record OSINT recon on an email address (mail security, linked
-accounts, username reuse). Standard library only; every network call is isolated
-behind fetch_url()/dns_query() so it is fully testable offline."""
-import argparse, hashlib, json, os, random, re, socket, struct, sys
-import urllib.error, urllib.parse, urllib.request
+"""sa-osint: public-source OSINT recon on an email address.
 
-VERSION = "1.0.0"
-EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+Builds an evidence tree (mail-security posture, username reuse across public
+sites, optional breach-database lookups) and prints it colour-coded by
+severity (critical/red = most dangerous). Only reads data that is already
+public (DNS, HTTP status codes, GitHub's own public API) or that you supply a
+key for; it never attempts logins and never prints stolen passwords -
+breach providers are asked for existence/name only.
+"""
+import argparse
+import json
+import re
+import socket
+import sys
+import urllib.error
+import urllib.request
 
-USERNAME_SITES = {
-    "github": "https://github.com/{u}",
-    "gitlab": "https://gitlab.com/{u}",
-    "chess": "https://www.chess.com/member/{u}",
+VERSION = "2.0.0"
+UA = "sa-osint/%s (+https://github.com/SA4C-Hacking-Lab)" % VERSION
+
+COLORS = {
+    "critical": "\033[1;31m", "high": "\033[31m", "medium": "\033[33m",
+    "low": "\033[32m", "info": "\033[36m", "bold": "\033[1m", "reset": "\033[0m",
 }
-DOCKERHUB_API = "https://hub.docker.com/v2/users/{u}/"
+SEVERITY_ORDER = ("critical", "high", "medium", "low", "info")
 
-UA = "sa-osint/" + VERSION
-
-
-class OsintError(Exception):
-    pass
+_ev_counter = [0]
 
 
-# ---------------------------------------------------------------- network I/O
-# Every outbound call in this tool goes through one of these two functions, so
-# tests can replace them with fakes instead of touching the network.
+def next_ev():
+    _ev_counter[0] += 1
+    return "ev_%d" % _ev_counter[0]
 
-def fetch_url(url, method="GET", headers=None, timeout=5.0):
-    """Return (status_code, body_bytes). Never raises for a plain HTTP error
-    status; raises OsintError only for a connection-level failure."""
-    req = urllib.request.Request(url, method=method, headers=dict(headers or {}, **{"User-Agent": UA}))
+
+class Node:
+    def __init__(self, kind, value, note="", severity="info"):
+        self.kind = kind
+        self.value = value
+        self.note = note
+        self.severity = severity
+        self.ev = next_ev()
+        self.children = []
+
+    def add(self, *a, **kw):
+        n = Node(*a, **kw)
+        self.children.append(n)
+        return n
+
+    def to_dict(self):
+        return {
+            "type": self.kind, "value": self.value, "note": self.note,
+            "severity": self.severity, "evidence": self.ev,
+            "children": [c.to_dict() for c in self.children],
+        }
+
+
+def http_get(url, timeout, headers=None):
+    req = urllib.request.Request(url, headers={"User-Agent": UA, **(headers or {})})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return r.status, r.read()
     except urllib.error.HTTPError as e:
-        return e.code, e.read() if e.fp else b""
-    except (urllib.error.URLError, socket.timeout, OSError) as e:
-        raise OsintError(str(e))
+        return e.code, b""
+    except (urllib.error.URLError, socket.timeout, OSError):
+        return None, b""
 
 
-_QTYPE = {"A": 1, "MX": 15, "TXT": 16}
+# ----------------------------------------------------------- breach checks
 
-
-def _encode_name(name):
-    out = b""
-    for label in name.rstrip(".").split("."):
-        enc = label.encode("idna") if any(ord(c) > 127 for c in label) else label.encode("ascii")
-        if len(enc) > 63:
-            raise OsintError("DNS label too long: %r" % label)
-        out += bytes([len(enc)]) + enc
-    return out + b"\x00"
-
-
-def _decode_name(buf, offset):
-    """Return (name, next_offset), following compression pointers."""
-    labels, seen_pointer, guard = [], False, 0
-    pos = offset
-    while True:
-        guard += 1
-        if guard > 128:
-            raise OsintError("DNS name decompression loop")
-        length = buf[pos]
-        if length == 0:
-            pos += 1
-            break
-        if length & 0xC0 == 0xC0:
-            pointer = ((length & 0x3F) << 8) | buf[pos + 1]
-            if not seen_pointer:
-                offset = pos + 2
-            pos = pointer
-            seen_pointer = True
-            continue
-        labels.append(buf[pos + 1:pos + 1 + length].decode("ascii", "replace"))
-        pos += 1 + length
-    return ".".join(labels), (pos if not seen_pointer else offset)
-
-
-def dns_query(name, qtype, resolver="1.1.1.1", timeout=3.0):
-    """Minimal stub DNS resolver (UDP, no recursion-desired caching). Returns a
-    list of answer strings: MX -> "pref exchange", TXT -> the text, A -> dotted IP."""
-    if qtype not in _QTYPE:
-        raise OsintError("unsupported DNS qtype: %s" % qtype)
-    qid = random.randint(0, 0xFFFF)
-    header = struct.pack(">HHHHHH", qid, 0x0100, 1, 0, 0, 0)
-    question = _encode_name(name) + struct.pack(">HH", _QTYPE[qtype], 1)
-    packet = header + question
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    s.settimeout(timeout)
-    try:
-        s.sendto(packet, (resolver, 53))
-        data, _ = s.recvfrom(4096)
-    except (socket.timeout, OSError) as e:
-        raise OsintError("DNS query to %s failed: %s" % (resolver, e))
-    finally:
-        s.close()
-    if len(data) < 12 or data[0:2] != header[0:2]:
-        raise OsintError("DNS response did not match the query")
-    rcode = data[3] & 0x0F
-    qdcount = struct.unpack(">H", data[4:6])[0]
-    ancount = struct.unpack(">H", data[6:8])[0]
-    pos = 12
-    for _ in range(qdcount):
-        _, pos = _decode_name(data, pos)
-        pos += 4
-    if rcode == 3:  # NXDOMAIN
-        return []
-    if rcode != 0:
-        raise OsintError("DNS server returned rcode %d" % rcode)
-    out = []
-    for _ in range(ancount):
-        _, pos = _decode_name(data, pos)
-        rtype, _rclass, _ttl, rdlen = struct.unpack(">HHIH", data[pos:pos + 10])
-        pos += 10
-        rdata = data[pos:pos + rdlen]
-        if rtype == _QTYPE["MX"]:
-            pref = struct.unpack(">H", rdata[0:2])[0]
-            exch, _ = _decode_name(data, pos + 2)
-            out.append("%d %s" % (pref, exch))
-        elif rtype == _QTYPE["TXT"]:
-            txt, i = "", 0
-            while i < len(rdata):
-                ln = rdata[i]
-                txt += rdata[i + 1:i + 1 + ln].decode("utf-8", "replace")
-                i += 1 + ln
-            out.append(txt)
-        elif rtype == _QTYPE["A"]:
-            out.append(".".join(str(b) for b in rdata[:4]))
-        pos += rdlen
-    return out
-
-
-# -------------------------------------------------------------- evidence tree
-class Evidence:
-    """One node in the output tree. `label` is the relation/fact shown before
-    the arrow; `value` is what it points to; children are nested findings."""
-
-    def __init__(self, label, value="", note=None, confidence=None):
-        self.label, self.value, self.note, self.confidence = label, value, note, confidence
-        self.children = []
-        self.ev_id = None
-
-    def add(self, *args, **kwargs):
-        child = Evidence(*args, **kwargs)
-        self.children.append(child)
-        return child
-
-    def number(self, counter):
-        self.ev_id = next(counter)
-        for c in self.children:
-            c.number(counter)
-
-    def to_dict(self):
-        d = {"ev": self.ev_id, "label": self.label, "value": self.value}
-        if self.note:
-            d["note"] = self.note
-        if self.confidence:
-            d["confidence"] = self.confidence
-        if self.children:
-            d["children"] = [c.to_dict() for c in self.children]
-        return d
-
-    def render(self, prefix="", is_last=True, is_root=True, lines=None):
-        if lines is None:
-            lines = []
-        if is_root:
-            head = "%s%s" % (self.label, (" \u2192 %s" % self.value) if self.value else "")
-            lines.append(head)
-        else:
-            branch = "\u2514\u2500\u2500 " if is_last else "\u251c\u2500\u2500 "
-            tag = " (possible)" if self.confidence == "possible" else ""
-            ev = "  [ev_%d]" % self.ev_id if self.ev_id is not None else ""
-            lines.append("%s%s%s%s%s%s" % (
-                prefix, branch, self.label, (" \u2192 %s" % self.value) if self.value else "", tag, ev))
-            prefix = prefix + ("    " if is_last else "\u2502   ")
-        if self.note and not is_root:
-            lines.append(prefix + "    " + self.note)
-        for i, c in enumerate(self.children):
-            c.render(prefix, i == len(self.children) - 1, False, lines)
-        return lines
-
-    def flatten(self, out=None):
-        out = [] if out is None else out
-        if self.ev_id is not None:
-            out.append({"ev_id": self.ev_id, "label": self.label, "value": self.value,
-                        "note": self.note or "", "confidence": self.confidence or ""})
-        for c in self.children:
-            c.flatten(out)
-        return out
-
-
-# --------------------------------------------------------------------- checks
-def check_gravatar(email, timeout):
-    h = hashlib.md5(email.strip().lower().encode()).hexdigest()
-    node = Evidence("HAS_PROFILE")
-    try:
-        status, _ = fetch_url("https://www.gravatar.com/avatar/%s?d=404" % h, method="HEAD", timeout=timeout)
-    except OsintError:
-        return None  # best-effort check; a network hiccup here just means "no result"
-    if status != 200:
-        return None
-    node.value = "https://gravatar.com/%s" % h
-    try:
-        pstatus, pbody = fetch_url("https://www.gravatar.com/%s.json" % h, timeout=timeout)
-        if pstatus == 200:
-            data = json.loads(pbody)
-            entry = (data.get("entry") or [{}])[0]
-            name = entry.get("displayName") or entry.get("preferredUsername")
-            if name:
-                node.add("DISPLAYS_NAME", name, note="self-reported on Gravatar")
-    except (OsintError, ValueError, KeyError, IndexError):
-        pass  # profile JSON not available; the avatar hit alone still stands
-    return node
-
-
-def check_github_commits(email, timeout):
-    try:
-        status, body = fetch_url(
-            "https://api.github.com/search/commits?q=author-email:%s&sort=author-date&order=desc" %
-            urllib.parse.quote(email),
-            headers={"Accept": "application/vnd.github+json"}, timeout=timeout)
-    except OsintError:
-        return None
-    if status != 200:
-        return None
-    try:
-        items = json.loads(body).get("items", [])
-    except ValueError:
-        return None
-    if not items:
-        return None
-    logins, nodes = [], []
-    for item in items:
-        login = (item.get("author") or {}).get("login")
-        if login and login not in logins:
-            logins.append(login)
-    if not logins:
-        return None
-    root = Evidence("COMMITS_AS", "https://github.com/%s" % logins[0],
-                     note="GitHub links this commit email to the account")
-    root.add("HAS_USERNAME", logins[0])
-    return root, logins[0]
-
-
-def check_username_reuse(username, sites, timeout):
-    nodes = []  # noqa: kept as the accumulator returned below
-    for site in sites:
-        if site == "github":
-            continue  # already established via the commit-email link, not a guess
-        if site == "dockerhub":
-            url = DOCKERHUB_API.format(u=username)
-        elif site in USERNAME_SITES:
-            url = USERNAME_SITES[site].format(u=username)
-        else:
-            continue
-        try:
-            status, _ = fetch_url(url, method="GET", timeout=timeout)
-        except OsintError:
-            continue
-        if status == 200:
-            display_url = DOCKERHUB_API.format(u=username).replace("/v2", "").rstrip("/") \
-                if site == "dockerhub" else USERNAME_SITES[site].format(u=username)
-            nodes.append(Evidence("SAME_USERNAME_AT", display_url,
-                                   note="an account with this username exists on %s; it may belong to someone else" %
-                                        ({"gitlab": "gitlab", "chess": "chess", "dockerhub": "dockerhub"}[site]),
-                                   confidence="possible"))
-    return nodes
-
-
-def check_domain_mail(domain, resolver, timeout):
-    root = Evidence("USES_DOMAIN", domain, note="domain part of the address")
-    try:
-        for rec in dns_query(domain, "MX", resolver, timeout):
-            pref, exch = rec.split(" ", 1)
-            root.add("HAS_MX", exch.rstrip("."))
-    except OsintError as e:
-        root.add("HAS_MX", "lookup failed", note=str(e))
-
-    spf = dmarc = None
-    try:
-        for txt in dns_query(domain, "TXT", resolver, timeout):
-            if txt.lower().startswith("v=spf1"):
-                spf = txt
-    except OsintError:
-        pass
-    if spf:
-        root.add("HAS_SPF", spf)
-    try:
-        for txt in dns_query("_dmarc." + domain, "TXT", resolver, timeout):
-            if txt.lower().startswith("v=dmarc1"):
-                dmarc = txt
-    except OsintError:
-        pass
-    if dmarc:
-        root.add("HAS_DMARC", dmarc)
-
-    try:
-        ips = dns_query(domain, "A", resolver, timeout)
-    except OsintError:
-        ips = []
-    if ips:
-        resolves = root.add("RESOLVES_TO", ips[0])
-        try:
-            status, body = fetch_url("https://ipwho.is/%s" % ips[0], timeout=timeout)
-            if status == 200:
-                info = json.loads(body)
-                conn = info.get("connection") or {}
-                if info.get("success") and conn.get("asn"):
-                    resolves.add("HOSTED_BY", "AS%s %s" % (conn["asn"], conn.get("isp") or conn.get("org") or ""))
-        except (OsintError, ValueError):
-            pass
-    return root
-
-
-def check_breach(email, api_key, timeout):
-    if not api_key:
-        return Evidence("EXPOSED_IN", note="breach-log check skipped: no API key configured (--hibp-key)")
-    try:
-        status, body = fetch_url(
-            "https://haveibeenpwned.com/api/v3/breachedaccount/%s?truncateResponse=false" %
-            urllib.parse.quote(email),
-            headers={"hibp-api-key": api_key}, timeout=timeout)
-    except OsintError as e:
-        return Evidence("EXPOSED_IN", note="breach-log check failed: %s" % e)
+def check_hibp(email, key, timeout):
+    if not key:
+        return "skipped", None, "breach-log check skipped: no API key configured (--hibp-key)"
+    status, body = http_get(
+        "https://haveibeenpwned.com/api/v3/breachedaccount/%s?truncateResponse=false" % email,
+        timeout, {"hibp-api-key": key})
+    if status == 200:
+        names = [b.get("Name") for b in json.loads(body or b"[]")]
+        return "found", names, "listed in %d known breach(es)" % len(names)
     if status == 404:
-        return None  # confirmed clean, nothing to report
-    if status != 200:
-        return Evidence("EXPOSED_IN", note="breach-log check failed: HTTP %d" % status)
+        return "clear", [], "no breach found"
+    if status is None:
+        return "error", None, "HIBP request failed (network/timeout)"
+    return "error", None, "HIBP returned HTTP %s" % status
+
+
+def check_leakcheck(email, key, timeout):
+    if not key:
+        return "skipped", None, "breach-log check skipped: no API key configured (--leakcheck-key)"
+    status, body = http_get(
+        "https://leakcheck.io/api/v2/query/%s" % email, timeout, {"X-API-Key": key})
+    if status == 200:
+        data = json.loads(body or b"{}")
+        sources = [s.get("name") for s in data.get("sources", [])]
+        if data.get("found"):
+            return "found", sources, "listed in %d known breach(es)" % len(sources)
+        return "clear", [], "no breach found"
+    if status is None:
+        return "error", None, "LeakCheck request failed (network/timeout)"
+    return "error", None, "LeakCheck returned HTTP %s" % status
+
+
+def check_dehashed(email, key, user, timeout):
+    if not key or not user:
+        return "skipped", None, "breach-log check skipped: no API key configured (--dehashed-key/--dehashed-user)"
+    import base64
+    auth = base64.b64encode(("%s:%s" % (user, key)).encode()).decode()
+    status, body = http_get(
+        "https://api.dehashed.com/search?query=email:%s" % email, timeout,
+        {"Authorization": "Basic %s" % auth, "Accept": "application/json"})
+    if status == 200:
+        data = json.loads(body or b"{}")
+        total = data.get("total", 0)
+        return ("found" if total else "clear"), None, "%s record(s) reported" % total
+    if status is None:
+        return "error", None, "DeHashed request failed (network/timeout)"
+    return "error", None, "DeHashed returned HTTP %s" % status
+
+
+def check_intelx(email, key, timeout):
+    if not key:
+        return "skipped", None, "breach-log check skipped: no API key configured (--intelx-key)"
+    status, body = http_get(
+        "https://2.intelx.io/intelligent/search?term=%s" % email, timeout,
+        {"x-key": key})
+    if status == 200:
+        try:
+            data = json.loads(body or b"{}")
+            n = len(data.get("records", data.get("selectors", [])))
+        except ValueError:
+            n = 0
+        return ("found" if n else "clear"), None, "%s record(s) reported" % n
+    if status is None:
+        return "error", None, "IntelligenceX request failed (network/timeout)"
+    return "error", None, "IntelligenceX returned HTTP %s" % status
+
+
+BREACH_PROVIDERS = ("hibp", "leakcheck", "dehashed", "intelx")
+
+
+def run_breach_checks(email, args, parent):
+    any_key = any([args.hibp_key, args.leakcheck_key, args.dehashed_key, args.intelx_key])
+    providers = [p for p in (args.providers or BREACH_PROVIDERS) if p in BREACH_PROVIDERS]
+    for name in providers:
+        if name == "hibp":
+            status, names, note = check_hibp(email, args.hibp_key, args.timeout)
+        elif name == "leakcheck":
+            status, names, note = check_leakcheck(email, args.leakcheck_key, args.timeout)
+        elif name == "dehashed":
+            status, names, note = check_dehashed(email, args.dehashed_key, args.dehashed_user, args.timeout)
+        else:
+            status, names, note = check_intelx(email, args.intelx_key, args.timeout)
+        sev = {"found": "critical", "clear": "low", "skipped": "info", "error": "medium"}[status]
+        label = "EXPOSED_IN(%s)" % name
+        n = parent.add(label, status.upper(), note, sev)
+        for b in (names or []):
+            n.add("BREACH_NAME", b, "", "critical")
+    if not any_key:
+        parent.add("NOTE", "no breach-check API keys configured",
+                    "pass --hibp-key / --leakcheck-key / --dehashed-key+--dehashed-user / --intelx-key "
+                    "to query real breach databases; all providers above were skipped",
+                    "info")
+
+
+# --------------------------------------------------------- username reuse
+
+SITE_PROBES = {
+    "github": "https://github.com/%s",
+    "gitlab": "https://gitlab.com/%s",
+    "dockerhub": "https://hub.docker.com/u/%s",
+    "chess.com": "https://www.chess.com/member/%s",
+    "twitter/x": "https://x.com/%s",
+    "instagram": "https://www.instagram.com/%s/",
+    "reddit": "https://www.reddit.com/user/%s/about.json",
+    "npm": "https://www.npmjs.com/~%s",
+    "pypi": "https://pypi.org/user/%s/",
+    "keybase": "https://keybase.io/%s",
+    "hackerone": "https://hackerone.com/%s",
+    "telegram": "https://t.me/%s",
+    "steam": "https://steamcommunity.com/id/%s",
+}
+
+
+def check_username_everywhere(username, sites, timeout):
+    results = []
+    names = sites or list(SITE_PROBES)
+    for site in names:
+        url = SITE_PROBES.get(site)
+        if not url:
+            continue
+        status, _ = http_get(url % username, timeout)
+        if status in (200, 301, 302):
+            results.append((site, url % username))
+    return results
+
+
+# ----------------------------------------------------------------- mail dns
+
+def mx_records(domain):
+    """MX hostnames for domain, via the `host`/`dig` CLI (no extra deps)."""
+    import subprocess
+    for cmd in (["host", "-t", "MX", domain], ["dig", "+short", "MX", domain]):
+        try:
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=4).stdout
+        except (OSError, subprocess.SubprocessError):
+            continue
+        hosts = re.findall(r"mail is handled by \d+ ([\w.-]+)", out) or re.findall(r"^\d+\s+([\w.-]+)\.?\s*$", out, re.M)
+        if hosts:
+            return sorted(set(h.rstrip(".") for h in hosts))
+    return []
+
+
+def txt_records(domain, prefix=None):
+    import subprocess
+    for cmd in (["host", "-t", "TXT", domain], ["dig", "+short", "TXT", domain]):
+        try:
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=4).stdout
+            lines = [l.strip().strip('"') for l in out.splitlines() if '"' in l or "TXT" in l]
+            texts = re.findall(r'"([^"]*)"', out) or lines
+            if prefix:
+                texts = [t for t in texts if t.startswith(prefix)]
+            if texts:
+                return texts
+        except OSError:
+            continue
+    return []
+
+
+def resolve_a(host):
     try:
-        breaches = json.loads(body)
-    except ValueError:
-        return Evidence("EXPOSED_IN", note="breach-log check returned an unreadable response")
-    node = Evidence("EXPOSED_IN", "%d known breach(es)" % len(breaches))
-    for b in breaches[:25]:
-        node.add("BREACH", b.get("Name", "?"), note=b.get("BreachDate", ""))
-    return node
+        return socket.gethostbyname(host)
+    except OSError:
+        return None
 
 
-# ----------------------------------------------------------------------- scan
-def scan(email, timeout, resolver, do_github, do_usernames, sites, hibp_key):
-    local, domain = email.split("@", 1)
-    root = Evidence(email)
+def asn_org(ip):
+    status, body = http_get("https://ipinfo.io/%s/org" % ip, 4)
+    if status == 200 and body:
+        return body.decode("utf-8", "replace").strip()
+    return None
 
-    breach = check_breach(email, hibp_key, timeout)
-    if breach:
-        root.children.append(breach)
 
-    profile = check_gravatar(email, timeout)
-    if profile:
-        root.children.append(profile)
+def spf_severity(spf):
+    if not spf:
+        return "medium", "no SPF record found"
+    if "+all" in spf:
+        return "critical", "SPF ends in +all (anyone may send as this domain)"
+    if "~all" in spf:
+        return "medium", "SPF uses ~all (soft-fail; spoofing is flagged, not rejected)"
+    if "-all" in spf:
+        return "low", "SPF ends in -all (spoofing hard-rejected)"
+    return "medium", "SPF present but has no all mechanism"
 
-    username = None
-    if do_github:
-        gh = check_github_commits(email, timeout)
-        if gh:
-            node, username = gh
-            root.children.append(node)
 
-    if do_usernames:
-        candidate = username or local
-        candidate = re.sub(r"[^A-Za-z0-9_.-]", "", candidate)
-        if candidate:
-            for n in check_username_reuse(candidate, sites, timeout):
-                if username:
-                    for c in root.children:
-                        if c.label == "COMMITS_AS":
-                            c.children.append(n)
-                            break
-                else:
-                    root.children.append(n)
+def dmarc_severity(dmarc):
+    if not dmarc:
+        return "high", "no DMARC record found"
+    m = re.search(r"p=(\w+)", dmarc)
+    policy = m.group(1) if m else None
+    if policy == "reject":
+        return "low", "DMARC policy is reject (strongest)"
+    if policy == "quarantine":
+        return "medium", "DMARC policy is quarantine"
+    if policy == "none":
+        return "high", "DMARC policy is none (monitoring only, no enforcement)"
+    return "medium", "DMARC present, policy unclear"
 
-    root.children.append(check_domain_mail(domain, resolver, timeout))
+
+# -------------------------------------------------------------- build tree
+
+def build_tree(email, args):
+    root = Node("TARGET", email, "", "info")
+
+    run_breach_checks(email, args, root)
+
+    local, _, domain = email.partition("@")
+    gh_status, gh_body = http_get(
+        "https://api.github.com/search/commits?q=author-email:%s" % email, args.timeout,
+        {"Accept": "application/vnd.github.cloak-preview"})
+    gh_user = None
+    if gh_status == 200:
+        try:
+            items = json.loads(gh_body or b"{}").get("items", [])
+            for item in items:
+                author = item.get("author") or {}
+                if author.get("login"):
+                    gh_user = author["login"]
+                    break
+        except (ValueError, KeyError, IndexError):
+            pass
+    if gh_user:
+        commit_node = root.add("COMMITS_AS", "https://github.com/%s" % gh_user,
+                                "GitHub links this commit email to the account", "medium")
+        commit_node.add("HAS_USERNAME", gh_user, "", "info")
+        sites = args.sites.split(",") if args.sites else None
+        for site, url in check_username_everywhere(gh_user, sites, args.timeout):
+            if site == "github":
+                continue
+            commit_node.add("SAME_USERNAME_AT", url,
+                             "an account with this username exists on %s; it may belong to someone else" % site,
+                             "low")
+    else:
+        root.add("COMMITS_AS", None, "no public GitHub commit links this address", "info")
+
+    domain_node = root.add("USES_DOMAIN", domain, "domain part of the address", "info")
+    mx = mx_records(domain)
+    for h in mx:
+        domain_node.add("HAS_MX", h, "", "info")
+    if not mx:
+        domain_node.add("HAS_MX", None, "no MX record found - domain may not receive mail", "medium")
+
+    spf = next(iter(txt_records(domain, "v=spf1")), None)
+    sev, note = spf_severity(spf)
+    domain_node.add("HAS_SPF", spf or None, note, sev)
+
+    dmarc_texts = txt_records("_dmarc." + domain, "v=DMARC1")
+    dmarc = dmarc_texts[0] if dmarc_texts else None
+    sev, note = dmarc_severity(dmarc)
+    domain_node.add("HAS_DMARC", dmarc, note, sev)
+
+    ip = resolve_a(domain)
+    if ip:
+        resolve_node = domain_node.add("RESOLVES_TO", ip, "", "info")
+        org = asn_org(ip)
+        if org:
+            resolve_node.add("HOSTED_BY", org, "", "info")
     return root
+
+
+def paint(text, kind, enabled):
+    if not enabled or kind not in COLORS:
+        return text
+    return "%s%s%s" % (COLORS[kind], text, COLORS["reset"])
+
+
+def render(root, color):
+    lines = [paint(root.value, "bold", color)]
+
+    def walk(node, prefix, is_last):
+        connector = "└── " if is_last else "├── "
+        tag = "" if node.value is None else " → %s" % node.value
+        head = "%s%s%s%s  [%s]" % (prefix, connector, node.kind, tag, node.ev)
+        lines.append(paint(head, node.severity, color))
+        if node.note:
+            cont = "    " if is_last else "│   "
+            for nl in node.note.splitlines():
+                lines.append(paint(prefix + cont + "    " + nl, node.severity, color))
+        cont = "    " if is_last else "│   "
+        for i, c in enumerate(node.children):
+            walk(c, prefix + cont, i == len(node.children) - 1)
+
+    for i, c in enumerate(root.children):
+        walk(c, "", i == len(root.children) - 1)
+    legend = "severity: " + "  ".join(paint(s.upper(), s, color) for s in SEVERITY_ORDER)
+    lines.append("")
+    lines.append(legend)
+    return "\n".join(lines)
+
+
+def color_enabled(args):
+    if args.no_color or args.json:
+        return False
+    import os
+    if os.environ.get("NO_COLOR"):
+        return False
+    return sys.stdout.isatty() or args.force_color
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(
-        prog="sa-osint",
-        description="Public-record OSINT recon on an email: mail security (MX/SPF/DMARC), "
-                     "linked public profiles, and username reuse across a few public sites.",
-        epilog="Use only on your own accounts/domains or ones you are authorized to assess. "
-               "Exit codes: 0 scan completed, 2 usage or argument error.")
-    p.add_argument("email")
-    p.add_argument("--timeout", type=float, default=5.0, help="per-request timeout in seconds (default 5.0)")
-    p.add_argument("--dns-resolver", default="1.1.1.1", help="DNS resolver IP to query (default 1.1.1.1)")
-    p.add_argument("--no-github", action="store_true", help="skip the GitHub commit-email lookup")
-    p.add_argument("--no-username", action="store_true", help="skip username-reuse checks (gitlab/chess/dockerhub)")
-    p.add_argument("--sites", default="gitlab,chess,dockerhub",
-                   help="comma list of sites to check for username reuse (default gitlab,chess,dockerhub)")
-    p.add_argument("--hibp-key", default=os.environ.get("SA_HIBP_KEY"),
-                   help="Have I Been Pwned API key for a breach-log check (or set SA_HIBP_KEY); omit to skip")
-    p.add_argument("--json", action="store_true")
-    p.add_argument("--evidence-out", metavar="FILE", help="write the flat evidence list as CSV to FILE")
-    p.add_argument("--version", action="version", version="sa-osint " + VERSION)
-    a = p.parse_args(argv)
+    ap = argparse.ArgumentParser(prog="sa-osint", description=__doc__.splitlines()[0])
+    ap.add_argument("email")
+    ap.add_argument("--providers", help="comma list of breach providers to query: " + ",".join(BREACH_PROVIDERS))
+    ap.add_argument("--hibp-key")
+    ap.add_argument("--leakcheck-key")
+    ap.add_argument("--dehashed-key")
+    ap.add_argument("--dehashed-user")
+    ap.add_argument("--intelx-key")
+    ap.add_argument("--sites", help="comma list of sites to check for username reuse (default: all built-in)")
+    ap.add_argument("--timeout", type=float, default=6.0)
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--no-color", action="store_true")
+    ap.add_argument("--force-color", action="store_true")
+    ap.add_argument("--version", action="version", version="sa-osint " + VERSION)
+    args = ap.parse_args(argv)
+    if args.providers:
+        args.providers = args.providers.split(",")
 
-    if not EMAIL_RE.match(a.email):
-        print("sa-osint: not a valid email address: %r" % a.email, file=sys.stderr)
-        return 2
-    sites = [s.strip().lower() for s in a.sites.split(",") if s.strip()]
-    bad = [s for s in sites if s not in USERNAME_SITES and s != "dockerhub"]
-    if bad:
-        print("sa-osint: unknown site(s) in --sites: %s" % ", ".join(bad), file=sys.stderr)
-        return 2
-    if a.timeout <= 0:
-        print("sa-osint: --timeout must be positive", file=sys.stderr)
-        return 2
-
-    root = scan(a.email, a.timeout, a.dns_resolver, not a.no_github, not a.no_username, sites, a.hibp_key)
-    counter = iter(range(1, 1_000_000))
-    for c in root.children:
-        c.number(counter)
-
-    if a.evidence_out:
-        import csv
-        with open(a.evidence_out, "w", newline="") as f:
-            w = csv.writer(f)
-            w.writerow(["ev_id", "label", "value", "note", "confidence"])
-            for row in root.flatten():
-                w.writerow([row["ev_id"], row["label"], row["value"], row["note"], row["confidence"]])
-
-    if a.json:
-        print(json.dumps({"email": a.email, "evidence": [c.to_dict() for c in root.children]}, indent=2))
-        return 0
-
-    for line in root.render(is_root=True):
-        print(line)
+    root = build_tree(args.email, args)
+    if args.json:
+        print(json.dumps(root.to_dict(), indent=2))
+    else:
+        print(render(root, color_enabled(args)))
     return 0
 
 

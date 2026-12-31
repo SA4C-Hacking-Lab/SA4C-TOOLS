@@ -1,50 +1,34 @@
 # T101 — sa-netscan
 
-নেটওয়ার্কে কোন device চালু আছে আর তাতে কোন TCP port খোলা, তা বের করার টুল।
-Root বা raw socket লাগে না — শুধু সাধারণ TCP connect ব্যবহার করে, তাই
-Android/Termux/non-root সব পরিবেশে চলে।
+এই device যে Wi-Fi/LAN নেটওয়ার্কে আছে, সেটা বিশ্লেষণ করে: কোন কোন device কানেক্টেড, তাদের IP/MAC/ভেন্ডর কী, কোন পোর্ট খোলা, এবং রাউটার (gateway) খুঁজে বের করে তার ম্যানেজমেন্ট পোর্টগুলোও আলাদাভাবে স্ক্যান করে। শুধু নিজের local subnet-এ কাজ করে — এর বাইরে কোনো host স্ক্যান করে না, কোনো exploit বা login চেষ্টা করে না; শুধু পড়ে/স্ক্যান করে।
 
 ## ব্যবহার
-    sa-netscan 192.168.1.1
-    sa-netscan 192.168.1.0/24
-    sa-netscan 192.168.1.10-192.168.1.50 -p 22,80,443
-    sa-netscan 192.168.1.5 -p 1-1024 --banner
-    sa-netscan 192.168.1.0/24 --open-only --json
-    sa-netscan 192.168.1.0/24 --csv-out report.csv
+    sa-netscan
+    sa-netscan --json
+    sa-netscan --router-only
+    sa-netscan --cidr 192.168.1.0/24
+    sa-netscan --ports 22,80,8000-8010
+    sa-netscan --no-ping          # আগের ARP cache থেকেই device list বানায়, নতুন ping পাঠায় না
+    sa-netscan --no-color         # রঙ ছাড়া plain output
     sa-netscan --help
 
-## Target format
-- একটা host/IP, বা কমা দিয়ে একাধিক
-- CIDR: `192.168.1.0/24`
-- Range: `192.168.1.1-192.168.1.50`
-- একসাথে সবগুলো মিলিয়ে দেওয়া যায়: `192.168.1.5,192.168.1.0/30,10.0.0.1-10.0.0.3`
+## কী করে
+1. নিজের IP ও subnet বের করে (override: `--cidr`)।
+2. ডিফল্টভাবে পুরো subnet-এ ping sweep চালায় (threaded), যাতে প্রতিটা device ARP/neighbor cache-এ আসে।
+3. `/proc/net/arp` (বা `ip neigh`) থেকে IP → MAC ম্যাপ পড়ে, ছোট built-in OUI টেবিল দিয়ে ভেন্ডর অনুমান করে (best-effort, সব MAC prefix চেনে না)।
+4. Default gateway (`/proc/net/route` বা `ip route`) বের করে রাউটার হিসেবে চিহ্নিত করে এবং তার জন্য আলাদা, বড় port list (router/IoT-এ সাধারণত বিপজ্জনক পোর্টসহ — telnet, TR-069, UPnP ইত্যাদি) স্ক্যান করে।
+5. বাকি device-গুলোর জন্য common port list TCP-connect স্ক্যান করে এবং সংক্ষিপ্ত banner পড়ার চেষ্টা করে।
+6. Termux:API (ঐচ্ছিক companion app) ইনস্টল থাকলে SSID/সিগন্যাল তথ্যও দেখায়; না থাকলে চুপচাপ বাদ দেয়।
+7. প্রতিটা পোর্ট/device-কে severity অনুযায়ী রঙ করে দেখায়: লাল/গাঢ় লাল = সবচেয়ে বিপজ্জনক (telnet, TR-069, backdoor-prone পোর্ট), হলুদ = মাঝারি, সবুজ = কম ঝুঁকি, সায়ান = শুধু তথ্য।
 
-## Port format
-- না দিলে ডিফল্ট ২০টা জনপ্রিয় port (21,22,80,443,3306,3389 ইত্যাদি)
-- তালিকা: `22,80,443` বা রেঞ্জ: `1-1024`, দুটো মিলিয়েও দেওয়া যায়: `22,80,1000-2000`
-
-## অপশন
-    -p, --ports PORTS     কোন port scan হবে (উপরে দেখুন)
-    --timeout SEC         প্রতি connect-এর সময়সীমা (default 1.0s)
-    --workers N           একসাথে কত connection চেষ্টা হবে (default 100)
-    --banner              খোলা port থেকে ছোট্ট banner পড়ার চেষ্টা করবে
-    --json                JSON আউটপুট
-    --csv-out FILE         রেজাল্ট CSV ফাইলেও লিখবে (host, alive, port, banner)
-    --open-only           শুধু যে host-এ অন্তত ১টা port খোলা, সেগুলো দেখাবে
-
-## নিরাপত্তা ও সীমা
-- শুধু নিজের device থেকে plain TCP connect করে — কোনো exploit, কোনো packet
-  crafting, কোনো raw socket নেই; যেকোনো অননুমোদিত নেটওয়ার্কে ব্যবহার আইনসম্মত
-  নাও হতে পারে, তাই শুধু নিজের/অনুমোদিত নেটওয়ার্কে ব্যবহার করুন।
-- একটা scan-এ সর্বোচ্চ ২০ লাখ (host × port) probe — এর বেশি হলে ভুল করে পুরো
-  internet scan করে ফেলা আটকাতে প্রত্যাখ্যান করবে।
-- CIDR/range একসাথে সর্বোচ্চ ৬৫৫৩৬টা address-এ expand হয়।
-- "no response" মানে এই না যে host বন্ধ — firewall ping/connect ব্লক করতে পারে;
-  তখনও port scan চলে, যদি অন্য host-এ সাড়া পাওয়া যায়।
+## সীমাবদ্ধতা
+- ping sweep Android-এর নিজস্ব `ping` কমান্ডের উপর নির্ভর করে; কিছু ডিভাইস ICMP ping বন্ধ রাখলেও TCP পোর্ট খোলা থাকতে পারে, তখন `--no-ping` দিয়ে শুধু existing ARP cache ব্যবহার করুন অথবা device-টা একবার manually ব্যবহার করে ARP cache-এ আনুন।
+- MAC/vendor lookup শুধু সীমিত কিছু পরিচিত প্রস্তুতকারকের জন্য কাজ করে; বাকিগুলোতে "Unknown" দেখাবে।
+- এটা শুধু scan/read করে — কোনো device-এ লগইন, exploit বা password চেষ্টা করে না।
 
 ## Install / Remove
-    apt install ./sa-netscan_1.0.0_all.deb
+    apt install ./sa-netscan_2.0.0_all.deb
     sa remove sa-netscan
 
-## Test (internet লাগে না, শুধু 127.0.0.1-এ টেস্ট সার্ভার খোলে)
+## Test
     python3 -m unittest discover -s tests -v

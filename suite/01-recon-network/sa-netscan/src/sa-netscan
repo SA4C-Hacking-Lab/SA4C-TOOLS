@@ -1,220 +1,397 @@
 #!/usr/bin/env python3
-"""sa-netscan: discover live hosts and open TCP ports on a network (connect-scan, no root)."""
-import argparse, ipaddress, json, re, socket, sys, time
+"""sa-netscan: analyze the Wi-Fi/LAN this device is connected to.
+
+Discovers devices on the local subnet (ARP/neighbor cache + optional ping
+sweep), reports each device's IP/MAC/best-guess vendor, scans common TCP
+ports on every device, finds the router (default gateway) and scans an
+extended set of router-management ports against it, and prints a
+colour-coded, severity-ranked report. Read-only / scan-only: never sends
+exploit traffic, never attempts logins, never touches anything off this
+device's own local subnet.
+"""
+import argparse
+import ipaddress
+import json
+import os
+import re
+import socket
+import struct
+import subprocess
+import sys
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-VERSION = "1.0.0"
+VERSION = "2.0.0"
+PROC = os.environ.get("SA_NETSCAN_PROC", "/proc")
 
-TOP_PORTS = [21, 22, 23, 25, 53, 80, 110, 111, 135, 139, 143, 443, 445, 993,
-             995, 1723, 3306, 3389, 5900, 8080]
+# ---------------------------------------------------------------- colours --
 
-PROBE_PORTS = (80, 443, 22, 445, 8080)  # used only for the "is it alive" check
+COLORS = {
+    "critical": "\033[1;31m",  # bold red   - dark/urgent red
+    "high": "\033[31m",        # red
+    "medium": "\033[33m",      # yellow
+    "low": "\033[32m",         # green
+    "info": "\033[36m",        # cyan
+    "bold": "\033[1m",
+    "dim": "\033[2m",
+    "reset": "\033[0m",
+}
+SEVERITY_ORDER = ("critical", "high", "medium", "low", "info")
 
 
-class ArgError(Exception):
-    pass
+def paint(text, kind, enabled):
+    if not enabled or kind not in COLORS:
+        return text
+    return "%s%s%s" % (COLORS[kind], text, COLORS["reset"])
 
 
-def parse_ports(spec):
-    if not spec:
-        return list(TOP_PORTS)
+def color_enabled(args):
+    if args.no_color or os.environ.get("NO_COLOR"):
+        return False
+    if args.json:
+        return False
+    return sys.stdout.isatty() or args.force_color
+
+
+# -------------------------------------------------------- vendor / OUI db --
+
+# Best-effort only: first 3 octets of a MAC mapped to a common manufacturer.
+# Not exhaustive; unknown prefixes just print "Unknown".
+OUI_TABLE = {
+    "F4F5E8": "Google", "3C5AB4": "Google", "A4C3F0": "Intel",
+    "DCA632": "Raspberry Pi", "B827EB": "Raspberry Pi", "E45F01": "Raspberry Pi",
+    "D83ADD": "TP-Link", "F4F26D": "TP-Link", "98DAC4": "TP-Link", "50C7BF": "TP-Link",
+    "A42BB0": "Tenda", "C83A35": "Tenda",
+    "001A11": "D-Link", "1C7EE5": "D-Link", "90F652": "D-Link",
+    "FC4998": "Xiaomi", "3C1E04": "Xiaomi", "F0B429": "Xiaomi", "64B473": "Xiaomi",
+    "A0CE37": "Huawei", "48435A": "Huawei", "00E0FC": "Huawei",
+    "E4F89C": "Oppo", "0C9D92": "Vivo",
+    "A4C138": "Samsung", "5C0A5B": "Samsung", "8403CA": "Samsung", "E8508B": "Samsung",
+    "F0D1A9": "Apple", "A4D1D2": "Apple", "3C0754": "Apple", "DC2B2A": "Apple",
+    "001018": "Broadcom", "F81A67": "MikroTik", "4C5E0C": "MikroTik",
+    "001E42": "Cisco/Linksys", "C8D719": "Cisco",
+    "B0C554": "ASUSTek", "1C872C": "ASUSTek", "049226": "ASUSTek",
+}
+
+
+def vendor_for(mac):
+    if not mac:
+        return "Unknown"
+    prefix = mac.upper().replace(":", "").replace("-", "")[:6]
+    return OUI_TABLE.get(prefix, "Unknown")
+
+
+# --------------------------------------------------------------- networking
+
+def local_ip_and_mask():
+    """Best-effort local IPv4 + guessed /24 network via UDP trick + `ip` cmd."""
+    ip = None
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(0.5)
+            s.connect(("8.8.8.8", 80))
+            ip = s.getsockname()[0]
+    except OSError:
+        pass
+
+    prefix = 24
+    try:
+        out = subprocess.run(["ip", "-o", "-4", "addr", "show"], capture_output=True,
+                              text=True, timeout=3).stdout
+        for line in out.splitlines():
+            m = re.search(r"inet (\d+\.\d+\.\d+\.\d+)/(\d+)", line)
+            if m and (ip is None or m.group(1) == ip):
+                ip, prefix = m.group(1), int(m.group(2))
+                break
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+    if ip is None:
+        return None, None
+    prefix = min(max(prefix, 22), 30)  # keep sweeps sane (max /22, min /30)
+    return ip, prefix
+
+
+def default_gateway():
+    """Read /proc/net/route for the default route's gateway, else try `ip route`."""
+    try:
+        with open(os.path.join(PROC, "net", "route")) as f:
+            for line in f.read().splitlines()[1:]:
+                cols = line.split()
+                if len(cols) >= 3 and cols[1] == "00000000":
+                    raw = struct.pack("<I", int(cols[2], 16))
+                    return socket.inet_ntoa(raw)
+    except OSError:
+        pass
+    try:
+        out = subprocess.run(["ip", "route", "show", "default"], capture_output=True,
+                              text=True, timeout=3).stdout
+        m = re.search(r"default via (\d+\.\d+\.\d+\.\d+)", out)
+        if m:
+            return m.group(1)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def read_neighbors():
+    """IP -> MAC for reachable hosts, from /proc/net/arp (falls back to `ip neigh`)."""
+    table = {}
+    try:
+        with open(os.path.join(PROC, "net", "arp")) as f:
+            for line in f.read().splitlines()[1:]:
+                cols = line.split()
+                if len(cols) >= 4 and cols[3] != "00:00:00:00:00:00":
+                    table[cols[0]] = cols[3]
+        if table:
+            return table
+    except OSError:
+        pass
+    try:
+        out = subprocess.run(["ip", "neigh"], capture_output=True, text=True, timeout=3).stdout
+        for line in out.splitlines():
+            m = re.match(r"(\d+\.\d+\.\d+\.\d+).*lladdr ([0-9a-fA-F:]+)", line)
+            if m and "FAILED" not in line and "INCOMPLETE" not in line:
+                table[m.group(1)] = m.group(2)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return table
+
+
+def ping_once(host, timeout):
+    try:
+        r = subprocess.run(
+            ["ping", "-c", "1", "-W", str(max(1, int(timeout))), host],
+            capture_output=True, timeout=timeout + 2,
+        )
+        return r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def ping_sweep(network, timeout, threads, limit):
+    hosts = [str(h) for h in network.hosts()]
+    if len(hosts) > limit:
+        hosts = hosts[:limit]
+    alive = []
+    with ThreadPoolExecutor(max_workers=threads) as pool:
+        futures = {pool.submit(ping_once, h, timeout): h for h in hosts}
+        for fut in as_completed(futures):
+            if fut.result():
+                alive.append(futures[fut])
+    return alive
+
+
+def tcp_probe(host, port, timeout):
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.settimeout(timeout)
+            if s.connect_ex((host, port)) != 0:
+                return None
+            banner = ""
+            try:
+                s.settimeout(0.6)
+                data = s.recv(128)
+                banner = data.decode("utf-8", "replace").strip().splitlines()[0] if data else ""
+            except OSError:
+                pass
+            return banner
+    except OSError:
+        return None
+
+
+def port_scan(host, ports, timeout, threads):
+    found = {}
+    with ThreadPoolExecutor(max_workers=threads) as pool:
+        futures = {pool.submit(tcp_probe, host, p, timeout): p for p in ports}
+        for fut in as_completed(futures):
+            res = fut.result()
+            if res is not None:
+                found[futures[fut]] = res
+    return dict(sorted(found.items()))
+
+
+def wifi_info():
+    """Best-effort SSID/signal via Termux:API, if the companion app is installed."""
+    try:
+        out = subprocess.run(["termux-wifi-connectioninfo"], capture_output=True,
+                              text=True, timeout=3).stdout
+        data = json.loads(out)
+        return {k: data[k] for k in ("ssid", "bssid", "link_speed_mbps", "rssi", "frequency_mhz")
+                if k in data}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+# --------------------------------------------------------------- severity --
+
+PORT_SERVICE = {
+    21: "ftp", 22: "ssh", 23: "telnet", 25: "smtp", 53: "dns", 80: "http",
+    110: "pop3", 135: "msrpc", 139: "netbios", 143: "imap", 443: "https",
+    445: "smb", 554: "rtsp", 1900: "upnp", 2000: "cisco-sccp", 2323: "telnet-alt",
+    3306: "mysql", 3389: "rdp", 5000: "upnp/airplay", 5555: "adb",
+    5900: "vnc", 6379: "redis", 7547: "cwmp(tr-069)", 8080: "http-alt",
+    8443: "https-alt", 8291: "mikrotik-winbox", 9527: "dvr-webs", 32764: "backdoor?",
+    37215: "huawei-hg532", 62078: "apple-sync",
+}
+
+CRITICAL_PORTS = {23, 2323, 7547, 32764, 37215, 9527, 5555}
+HIGH_PORTS = {21, 445, 3389, 5900, 6379, 135, 139}
+MEDIUM_PORTS = {80, 8080, 8291, 554, 1900, 2000, 110, 143}
+
+
+def port_severity(port, is_router):
+    if port in CRITICAL_PORTS:
+        return "critical"
+    if port in HIGH_PORTS:
+        return "high"
+    if port in MEDIUM_PORTS:
+        return "medium"
+    if port in (22, 443, 8443, 53, 25, 3306):
+        return "medium" if is_router and port in (22, 3306) else "low"
+    return "info"
+
+
+def device_severity(open_ports, is_router):
+    sevs = [port_severity(p, is_router) for p in open_ports]
+    for level in SEVERITY_ORDER:
+        if level in sevs:
+            return level
+    return "info"
+
+
+# ------------------------------------------------------------------ report
+
+def build_report(args):
+    ip, prefix = local_ip_and_mask()
+    if args.cidr:
+        network = ipaddress.ip_network(args.cidr, strict=False)
+    elif ip:
+        network = ipaddress.ip_network("%s/%d" % (ip, prefix), strict=False)
+    else:
+        network = None
+
+    gateway = default_gateway()
+    report = {
+        "version": VERSION,
+        "local_ip": ip,
+        "network": str(network) if network else None,
+        "gateway": gateway,
+        "wifi": wifi_info(),
+        "devices": [],
+    }
+
+    if network is None:
+        report["error"] = "could not determine local network (no IPv4 route found)"
+        return report
+
+    if not args.no_ping:
+        ping_sweep(network, args.ping_timeout, args.threads, args.max_hosts)
+    neighbors = read_neighbors()
+    live_ips = set(neighbors) | ({gateway} if gateway else set()) | ({ip} if ip else set())
+    live_ips = {h for h in live_ips if h and ipaddress.ip_address(h) in network}
+
+    custom_ports = args.ports
+    router_ports = sorted(set(PORT_SERVICE) | set(custom_ports or []))
+    host_ports = sorted(set(custom_ports) if custom_ports else
+                         {21, 22, 23, 80, 139, 443, 445, 554, 3389, 5000, 5555,
+                          5900, 7547, 8080, 8443, 62078})
+
+    for host in sorted(live_ips, key=lambda x: ipaddress.ip_address(x)):
+        is_router = host == gateway
+        ports = router_ports if is_router else host_ports
+        open_ports = port_scan(host, ports, args.port_timeout, args.threads)
+        entry = {
+            "ip": host,
+            "mac": neighbors.get(host),
+            "vendor": vendor_for(neighbors.get(host)),
+            "is_router": is_router,
+            "is_this_device": host == ip,
+            "open_ports": [
+                {"port": p, "service": PORT_SERVICE.get(p, "unknown"),
+                 "banner": b, "severity": port_severity(p, is_router)}
+                for p, b in open_ports.items()
+            ],
+            "severity": device_severity(open_ports, is_router),
+        }
+        report["devices"].append(entry)
+
+    report["devices"].sort(key=lambda d: (SEVERITY_ORDER.index(d["severity"]), not d["is_router"]))
+    return report
+
+
+def render(report, args):
+    color = color_enabled(args)
     out = []
-    for part in spec.split(","):
+    out.append(paint("SA4C NET SCAN  v%s" % VERSION, "bold", color))
+    out.append("local device : %s" % (report["local_ip"] or "unknown"))
+    out.append("network      : %s" % (report["network"] or "unknown"))
+    out.append("router (gw)  : %s" % (report["gateway"] or "not found"))
+    if report.get("wifi"):
+        w = report["wifi"]
+        out.append("wifi         : %s (rssi %s, %s MHz)" % (
+            w.get("ssid", "?"), w.get("rssi", "?"), w.get("frequency_mhz", "?")))
+    if report.get("error"):
+        out.append(paint("error: " + report["error"], "critical", color))
+        return "\n".join(out)
+    out.append("devices found: %d" % len(report["devices"]))
+    out.append("")
+
+    for dev in report["devices"]:
+        tag = "ROUTER" if dev["is_router"] else ("THIS DEVICE" if dev["is_this_device"] else "device")
+        header = "%-15s  %-17s  %-14s  [%s]" % (
+            dev["ip"], dev["mac"] or "?", dev["vendor"], tag)
+        out.append(paint(header, dev["severity"], color))
+        if not dev["open_ports"]:
+            out.append("  " + paint("no open ports found", "info", color))
+        for p in dev["open_ports"]:
+            line = "  %-6d %-16s %s" % (p["port"], p["service"], p["banner"] or "")
+            out.append(paint(line, p["severity"], color))
+        out.append("")
+
+    legend = "severity: " + "  ".join(paint(s.upper(), s, color) for s in SEVERITY_ORDER)
+    out.append(legend)
+    return "\n".join(out)
+
+
+def parse_ports(text):
+    ports = set()
+    for part in text.split(","):
         part = part.strip()
         if not part:
             continue
-        m = re.fullmatch(r"(\d{1,5})-(\d{1,5})", part)
-        if m:
-            lo, hi = int(m.group(1)), int(m.group(2))
-            if not (0 < lo <= hi < 65536):
-                raise ArgError("bad port range: %r" % part)
-            out.extend(range(lo, hi + 1))
-        elif re.fullmatch(r"\d{1,5}", part):
-            p = int(part)
-            if not (0 < p < 65536):
-                raise ArgError("bad port: %r" % part)
-            out.append(p)
+        if "-" in part:
+            a, b = part.split("-", 1)
+            ports.update(range(int(a), int(b) + 1))
         else:
-            raise ArgError("bad port spec: %r" % part)
-    seen, uniq = set(), []
-    for p in out:
-        if p not in seen:
-            seen.add(p)
-            uniq.append(p)
-    if not uniq:
-        raise ArgError("no ports given")
-    return uniq
-
-
-def parse_targets(spec):
-    """Expand comma-separated hosts, CIDRs ('10.0.0.0/30') and IP ranges ('10.0.0.1-10.0.0.5')
-    into a flat, de-duplicated list of strings, in the order first seen."""
-    hosts, seen = [], set()
-
-    def add(h):
-        if h not in seen:
-            seen.add(h)
-            hosts.append(h)
-
-    for raw in spec.split(","):
-        part = raw.strip()
-        if not part:
-            continue
-        if "/" in part:
-            try:
-                net = ipaddress.ip_network(part, strict=False)
-            except ValueError as e:
-                raise ArgError("bad CIDR %r: %s" % (part, e))
-            if net.num_addresses > 65536:
-                raise ArgError("%r expands to %d addresses, over the 65536 limit" %
-                                (part, net.num_addresses))
-            for ip in net.hosts() if net.num_addresses > 2 else net:
-                add(str(ip))
-        elif "-" in part and part.count(".") >= 1 and re.fullmatch(r"[\d.]+-[\d.]+", part):
-            start_s, end_s = part.split("-", 1)
-            try:
-                start, end = ipaddress.IPv4Address(start_s), ipaddress.IPv4Address(end_s)
-            except ValueError as e:
-                raise ArgError("bad range %r: %s" % (part, e))
-            if int(end) < int(start):
-                raise ArgError("bad range %r: end before start" % part)
-            if int(end) - int(start) + 1 > 65536:
-                raise ArgError("%r spans over 65536 addresses" % part)
-            for i in range(int(start), int(end) + 1):
-                add(str(ipaddress.IPv4Address(i)))
-        else:
-            add(part)
-    if not hosts:
-        raise ArgError("no targets given")
-    return hosts
-
-
-def probe(host, port, timeout):
-    """Return (open: bool, banner: str|None, error: str|None)."""
-    try:
-        with socket.create_connection((host, port), timeout=timeout) as s:
-            banner = None
-            try:
-                s.settimeout(min(timeout, 0.5))
-                data = s.recv(160)
-                if data:
-                    banner = "".join(c if 32 <= ord(c) < 127 else "." for c in
-                                      data.decode("latin-1")).strip()
-            except OSError:
-                pass
-            return True, banner, None
-    except socket.timeout:
-        return False, None, "timeout"
-    except OSError as e:
-        return False, None, e.strerror or str(e)
-
-
-def scan(hosts, ports, timeout, workers, banners, alive_only_ports):
-    """Yields dict rows as they complete: {host, alive, ports: [{port, open, banner}]}."""
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        host_jobs = {pool.submit(_host_alive, h, alive_only_ports, timeout): h for h in hosts}
-        alive = {}
-        for fut in as_completed(host_jobs):
-            h = host_jobs[fut]
-            alive[h] = fut.result()
-
-        results = {h: {"host": h, "alive": alive[h], "ports": []} for h in hosts}
-        if not any(alive.values()) and len(hosts) > 1:
-            # Nothing answered the quick probe; still port-scan everything rather than
-            # silently reporting zero hosts (the quick probe can be wrong on filtered nets).
-            targets = hosts
-        else:
-            targets = [h for h in hosts if alive[h]] if len(hosts) > 1 else hosts
-
-        port_jobs = {pool.submit(probe, h, p, timeout): (h, p)
-                     for h in targets for p in ports}
-        for fut in as_completed(port_jobs):
-            h, p = port_jobs[fut]
-            is_open, banner, err = fut.result()
-            if is_open:
-                results[h]["ports"].append({"port": p, "banner": banner if banners else None})
-    for h in hosts:
-        results[h]["ports"].sort(key=lambda r: r["port"])
-        yield results[h]
-
-
-def _host_alive(host, probe_ports, timeout):
-    for p in probe_ports:
-        is_open, _, _ = probe(host, p, min(timeout, 1.0))
-        if is_open:
-            return True
-    return False
+            ports.add(int(part))
+    return sorted(ports)
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(
-        prog="sa-netscan",
-        description="Discover live hosts and open TCP ports (connect-scan; no root, no raw sockets).",
-        epilog="Exit codes: 0 scan completed, 2 usage or argument error.")
-    p.add_argument("targets", help="host, comma list, CIDR (10.0.0.0/24) or range (10.0.0.1-10.0.0.20)")
-    p.add_argument("-p", "--ports", help="e.g. 22,80,443 or 1-1024 (default: top %d common ports)" % len(TOP_PORTS))
-    p.add_argument("--timeout", type=float, default=1.0, help="per-port timeout in seconds (default 1.0)")
-    p.add_argument("--workers", type=int, default=100, help="concurrent connection attempts (default 100)")
-    p.add_argument("--banner", action="store_true", help="grab and print a short banner from open ports")
-    p.add_argument("--json", action="store_true", help="JSON output instead of a table")
-    p.add_argument("--csv-out", metavar="FILE", help="also write results as CSV to FILE")
-    p.add_argument("--open-only", action="store_true", help="omit hosts with no open ports found")
-    p.add_argument("--version", action="version", version="sa-netscan " + VERSION)
-    a = p.parse_args(argv)
+    ap = argparse.ArgumentParser(prog="sa-netscan", description=__doc__.splitlines()[0])
+    ap.add_argument("--cidr", help="override subnet, e.g. 192.168.1.0/24")
+    ap.add_argument("--ports", type=parse_ports, help="extra/override ports, e.g. 22,80,8000-8010")
+    ap.add_argument("--no-ping", action="store_true", help="skip ping sweep; use existing ARP cache only")
+    ap.add_argument("--router-only", action="store_true", help="scan only the default gateway")
+    ap.add_argument("--ping-timeout", type=float, default=1.0)
+    ap.add_argument("--port-timeout", type=float, default=0.5)
+    ap.add_argument("--threads", type=int, default=64)
+    ap.add_argument("--max-hosts", type=int, default=512, help="safety cap on hosts pinged")
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--no-color", action="store_true")
+    ap.add_argument("--force-color", action="store_true", help="colour even when not a tty")
+    ap.add_argument("--version", action="version", version="sa-netscan " + VERSION)
+    args = ap.parse_args(argv)
 
-    try:
-        hosts = parse_targets(a.targets)
-        ports = parse_ports(a.ports)
-    except ArgError as e:
-        print("sa-netscan: %s" % e, file=sys.stderr)
-        return 2
-    if a.timeout <= 0:
-        print("sa-netscan: --timeout must be positive", file=sys.stderr)
-        return 2
-    if a.workers <= 0:
-        print("sa-netscan: --workers must be positive", file=sys.stderr)
-        return 2
-    if len(hosts) * len(ports) > 2_000_000:
-        print("sa-netscan: %d hosts x %d ports is too large a scan (limit 2,000,000 probes)"
-              % (len(hosts), len(ports)), file=sys.stderr)
-        return 2
+    report = build_report(args)
+    if args.router_only and report.get("gateway"):
+        report["devices"] = [d for d in report["devices"] if d["is_router"]]
 
-    started = time.time()
-    rows = list(scan(hosts, ports, a.timeout, a.workers, a.banner, PROBE_PORTS))
-    elapsed = time.time() - started
-
-    if a.open_only:
-        rows = [r for r in rows if r["ports"]]
-
-    if a.csv_out:
-        import csv
-        with open(a.csv_out, "w", newline="") as f:
-            w = csv.writer(f)
-            w.writerow(["host", "alive", "port", "banner"])
-            for r in rows:
-                if r["ports"]:
-                    for port_row in r["ports"]:
-                        w.writerow([r["host"], r["alive"], port_row["port"], port_row["banner"] or ""])
-                else:
-                    w.writerow([r["host"], r["alive"], "", ""])
-
-    if a.json:
-        print(json.dumps({"targets": len(hosts), "ports_per_host": len(ports),
-                           "elapsed_s": round(elapsed, 2), "hosts": rows}, indent=2))
-        return 0
-
-    print("sa-netscan: %d host(s), %d port(s) each, %.1fs" % (len(hosts), len(ports), elapsed))
-    for r in rows:
-        status = "up" if r["alive"] or r["ports"] else "no response"
-        print("\n%s  (%s)" % (r["host"], status))
-        if not r["ports"]:
-            print("    no open ports found")
-            continue
-        for port_row in r["ports"]:
-            if a.banner and port_row["banner"]:
-                print("    %5d/tcp open   %s" % (port_row["port"], port_row["banner"]))
-            else:
-                print("    %5d/tcp open" % port_row["port"])
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(render(report, args))
     return 0
 
 

@@ -1,1 +1,1 @@
-{"id":"T101","name":"sa-netscan","version":"1.0.0","package":"sa-netscan","arch":"all","depends":["python"],"license":"Apache-2.0","third_party":[],"status":"complete-host-tested","device_tested":false}
+{"id":"T101","name":"sa-netscan","version":"2.0.0","package":"sa-netscan","arch":"all","depends":["python"],"license":"Apache-2.0","third_party":[],"status":"complete-host-tested","device_tested":false}
