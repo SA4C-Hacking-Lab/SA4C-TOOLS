@@ -1718,5 +1718,17 @@
   "source": "portfolio-b",
   "path": "suite/11-devops-cloud/1660-release-notes-fragment-builder",
   "status": "needs-tests"
+ },
+ {
+  "name": "sa-netscan",
+  "category": "01-recon-network",
+  "source": "sa-100",
+  "path": "suite/01-recon-network/sa-netscan"
+ },
+ {
+  "name": "sa-osint",
+  "category": "01-recon-network",
+  "source": "sa-100",
+  "path": "suite/01-recon-network/sa-osint"
  }
 ]
