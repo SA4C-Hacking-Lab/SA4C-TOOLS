@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""sa-selftest: check every SA tool on this phone and report what is broken."""
+import argparse, glob, importlib.util, json, os, platform, re, shutil, subprocess, sys, tempfile, time
+
+VERSION = "1.0.0"
+NAMES = ("sa-undo sa-guard sa-doctor-bn sa-dryrun sa-verify sa-agent-gate sa-pqc sa-model-scan sa-recipe sa-mesh "
+         "sa-netwatch sa-lab sa-blackbox sa-vault sa-cage sa-auto sa-resume sa-shift sa-budget sa-apk-audit sa-apk-diff "
+         "sa-firmware sa-pcap-bn sa-shield sa-evidence sa-canary sa-pqlock sa-localai sa-codemap").split()
+# package name -> a command that shows it is installed
+COMMANDS = {"openssl-tool": "openssl", "openssl": "openssl", "openssh": "ssh", "squashfs-tools-ng": "rdsquashfs",
+            "python": "python3", "sa-apk-audit": "sa-apk-audit", "llama-cpp": "llama-cli", "git": "git"}
+
+MODULES = {"python-cryptography": "cryptography"}
+
+
+def launcher(path):
+    """Run scripts through their own interpreter even where /usr/bin/env is missing."""
+    try:
+        with open(path, "rb") as f:
+            first = f.readline(200)
+    except OSError:
+        return [path]
+    if first.startswith(b"#!"):
+        if b"python" in first:
+            return [sys.executable, path]
+        if b"sh" in first and shutil.which("sh"):
+            return [shutil.which("sh"), path]
+    return [path]
+
+
+def attempt(cmd, timeout, cwd=None):
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout,
+                           stdin=subprocess.DEVNULL, cwd=cwd, env=env, start_new_session=True)
+    except subprocess.TimeoutExpired:
+        return None, "সময় শেষ"
+    except OSError as e:
+        return None, str(e)
+    return r.returncode, r.stdout + r.stderr
+
+
+def tail(text, n=15):
+    return "\n".join(text.strip().splitlines()[-n:])
+
+
+def check_command(path, timeout):
+    rc, out = attempt(launcher(path) + ["--help"], timeout)
+    return ("ok", "") if rc == 0 else ("fail", tail(out))
+
+
+def check_suite(root, timeout):
+    for meta in sorted(glob.glob(os.path.join(glob.escape(root), "*", "*", "tool.json"))):
+        d = os.path.dirname(meta)
+        name, missing = os.path.basename(d), []
+        try:
+            with open(meta, encoding="utf-8") as f:
+                info = json.load(f)
+            name = info["name"]
+            missing = [x for x in info.get("depends", []) if x in COMMANDS and x != "sa-apk-audit"
+                       and not shutil.which(COMMANDS[x])]
+            missing += [x for x in info.get("depends", []) if x in MODULES and not importlib.util.find_spec(MODULES[x])]
+        except (OSError, ValueError, KeyError) as e:
+            yield name, "fail", "tool.json: " + str(e)
+            continue
+        status, detail = check_command(os.path.join(d, "src", name), timeout)
+        if status == "ok" and os.path.isdir(os.path.join(d, "tests")):
+            rc, out = attempt([sys.executable, "-m", "unittest", "discover", "-s", "tests"], timeout, cwd=d)
+            if rc != 0:
+                status, detail = "fail", tail(out)
+            else:
+                ran = re.search(r"Ran (\d+) test", out)
+                skipped = re.search(r"skipped=(\d+)", out)
+                detail = f"{ran[1] if ran else 0}টি টেস্ট" + (f", {skipped[1]}টি বাদ" if skipped else "")
+                if skipped:
+                    status = "partial"
+        if missing:
+            detail = "অনুপস্থিত প্যাকেজ: " + ", ".join(missing) + ("\n" + detail if detail else "")
+            status = "fail" if status == "fail" else "partial"
+        yield name, status, detail
+
+
+def check_installed(timeout):
+    for name in NAMES:
+        path = shutil.which(name)
+        if not path:
+            yield name, "missing", "ইনস্টল নেই"
+        else:
+            yield (name, *check_command(path, timeout))
+
+
+def main():
+    p = argparse.ArgumentParser(prog="sa-selftest", description="সব SA টুল পরীক্ষা")
+    p.add_argument("--version", action="version", version=VERSION)
+    p.add_argument("--suite", help="suite ফোল্ডার: ইনস্টল ছাড়াই সোর্স ও টেস্ট চালাবে")
+    p.add_argument("--report", default="sa-selftest-report.txt")
+    p.add_argument("--timeout", type=int, default=300)
+    n = p.parse_args()
+    if n.suite and not glob.glob(os.path.join(glob.escape(n.suite), "*", "*", "tool.json")):
+        print("sa-selftest: suite ফোল্ডারে কোনো টুল নেই", file=sys.stderr)
+        return 2
+    lines = [f"sa-selftest {VERSION} | {time.strftime('%F %T')}",
+             f"python {platform.python_version()} | {platform.machine()} | {platform.release()}"]
+    marks = {"ok": "✔", "partial": "~", "fail": "✘", "missing": "·"}
+    count = {k: 0 for k in marks}
+    for name, status, detail in (check_suite(n.suite, n.timeout) if n.suite else check_installed(n.timeout)):
+        count[status] += 1
+        line = f"{marks[status]} {name}"
+        if detail:
+            line += "\n    " + detail.replace("\n", "\n    ")
+        print(line, flush=True)
+        lines.append(line)
+    summary = f"ঠিক {count['ok']}, আংশিক {count['partial']}, ভাঙা {count['fail']}, নেই {count['missing']}"
+    print("\n" + summary)
+    try:
+        with open(n.report, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines + ["", summary, ""]))
+        print("রিপোর্ট:", n.report)
+    except OSError as e:
+        print("sa-selftest: রিপোর্ট লেখা গেল না:", e, file=sys.stderr)
+    return 1 if count["fail"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

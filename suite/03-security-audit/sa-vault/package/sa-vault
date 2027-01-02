@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""sa-vault: keep API keys and passwords encrypted; hand them to a command only when needed."""
+import argparse, base64, fcntl, getpass, hashlib, json, os, re, shutil, subprocess, sys, tempfile
+
+VERSION = "1.0.0"
+NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}\Z")
+
+
+class VaultError(Exception):
+    pass
+
+
+def home():
+    d = os.environ.get("SA_VAULT_HOME") or os.path.expanduser("~/.sa-vault")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    return d
+
+
+def aes():
+    try:
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    except ImportError:
+        raise VaultError("sa install python-cryptography")
+    return AESGCM
+
+
+def keystore(*args, data=b""):
+    if not shutil.which("termux-keystore"):
+        raise VaultError("termux-keystore নেই (Termux:API দরকার)। --keystore ছাড়া init করুন")
+    try:
+        r = subprocess.run(["termux-keystore", *args], input=data, capture_output=True, timeout=30)
+    except subprocess.TimeoutExpired:
+        raise VaultError("Keystore সাড়া দিচ্ছে না (Termux:API অ্যাপ ইনস্টল আছে?)")
+    if r.returncode:
+        raise VaultError("Keystore ব্যর্থ: " + r.stderr.decode(errors="replace")[:200])
+    return r.stdout
+
+
+def keystore_key(alias, salt):
+    sig = keystore("sign", alias, "SHA256withRSA", data=salt)
+    if len(sig) < 256:
+        raise VaultError("Keystore থেকে সঠিক স্বাক্ষর আসেনি")
+    return hashlib.sha256(b"sa-vault" + sig).digest()
+
+
+def passphrase(new=False):
+    value = os.environ.get("SA_VAULT_PASSPHRASE")
+    if value is None:
+        value = getpass.getpass("ভল্ট পাসফ্রেজ: ")
+        if new and getpass.getpass("আবার লিখুন: ") != value:
+            raise VaultError("দুটি মেলেনি")
+    if new and len(value) < 8:
+        raise VaultError("পাসফ্রেজ অন্তত ৮ অক্ষরের হতে হবে")
+    return value.encode()
+
+
+def derive(head, new=False):
+    salt = base64.b64decode(head["salt"])
+    if head["kind"] == "keystore":
+        return keystore_key(head["alias"], salt)
+    return hashlib.scrypt(passphrase(new), salt=salt, n=2 ** 15, r=8, p=1, maxmem=2 ** 26, dklen=32)
+
+
+def seal(key, head, items):
+    nonce = os.urandom(12)
+    aad = json.dumps(head, sort_keys=True).encode()
+    box = aes()(key).encrypt(nonce, json.dumps(items).encode(), aad)
+    doc = {**head, "nonce": base64.b64encode(nonce).decode(), "box": base64.b64encode(box).decode()}
+    fd, tmp = tempfile.mkstemp(dir=home())
+    with os.fdopen(fd, "w") as f:
+        json.dump(doc, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, os.path.join(home(), "vault.json"))
+
+
+def unseal():
+    try:
+        with open(os.path.join(home(), "vault.json")) as f:
+            doc = json.load(f)
+    except FileNotFoundError:
+        raise VaultError("ভল্ট নেই: sa-vault init")
+    nonce, box = base64.b64decode(doc.pop("nonce")), base64.b64decode(doc.pop("box"))
+    key = derive(doc)
+    try:
+        plain = aes()(key).decrypt(nonce, box, json.dumps(doc, sort_keys=True).encode())
+    except VaultError:
+        raise
+    except Exception:
+        raise VaultError("খোলা গেল না: ভুল পাসফ্রেজ, বদলে যাওয়া key বা নষ্ট ফাইল")
+    return key, doc, json.loads(plain)
+
+
+def init(use_keystore):
+    if os.path.exists(os.path.join(home(), "vault.json")):
+        raise VaultError("ভল্ট আগে থেকেই আছে")
+    aes()
+    head = {"v": 1, "kind": "passphrase", "salt": base64.b64encode(os.urandom(32)).decode()}
+    if use_keystore:
+        alias = "sa-vault-" + os.urandom(6).hex()  # unique, so no existing key is overwritten
+        head.update(kind="keystore", alias=alias)
+        keystore("generate", alias, "-a", "RSA", "-s", "2048")
+        key = derive(head)
+        if derive(head) != key:
+            raise VaultError("এই Keystore-এর স্বাক্ষর প্রতিবার বদলায়, ব্যবহার করা যাবে না")
+    else:
+        key = derive(head, new=True)
+    seal(key, head, {})
+    print("ভল্ট তৈরি হয়েছে:", head["kind"])
+
+
+def check_name(name):
+    if not NAME.match(name):
+        raise VaultError("নাম সঠিক নয়: " + name)
+    return name
+
+
+def main():
+    p = argparse.ArgumentParser(prog="sa-vault", description="API key/পাসওয়ার্ডের এনক্রিপ্টেড ভল্ট")
+    p.add_argument("--version", action="version", version=VERSION)
+    sub = p.add_subparsers(dest="do", required=True)
+    sub.add_parser("init").add_argument("--keystore", action="store_true")
+    sub.add_parser("list")
+    for x in ("set", "get", "rm"):
+        sub.add_parser(x).add_argument("name")
+    r = sub.add_parser("run")
+    r.add_argument("-e", action="append", default=[], metavar="VAR[=NAME]", required=True)
+    r.add_argument("cmd", nargs=argparse.REMAINDER)
+    n = p.parse_args()
+    try:
+        lock = os.open(os.path.join(home(), "lock"), os.O_CREAT | os.O_RDWR, 0o600)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if n.do == "init":
+            init(n.keystore)
+            return 0
+        key, head, items = unseal()
+        if n.do == "list":
+            print("\n".join(sorted(items)) or "(খালি)")
+        elif n.do == "set":
+            check_name(n.name)
+            value = getpass.getpass("মান (দেখা যাবে না): ") if sys.stdin.isatty() else sys.stdin.read().rstrip("\n")
+            if not value or "\0" in value:
+                raise VaultError("মান খালি বা অগ্রহণযোগ্য")
+            items[n.name] = value
+            seal(key, head, items)
+            print("রাখা হলো:", n.name)
+        elif n.do in ("get", "rm"):
+            if n.name not in items:
+                raise VaultError("নেই: " + n.name)
+            if n.do == "get":
+                print(items[n.name])
+            else:
+                del items[n.name]
+                seal(key, head, items)
+                print("মুছে ফেলা হলো:", n.name)
+        else:
+            cmd = n.cmd[1:] if n.cmd[:1] == ["--"] else n.cmd
+            if not cmd:
+                raise VaultError("ব্যবহার: sa-vault run -e VAR -- কমান্ড")
+            env = dict(os.environ)
+            env.pop("SA_VAULT_PASSPHRASE", None)
+            for spec in n.e:
+                var, _, name = spec.partition("=")
+                name = name or var
+                if not re.fullmatch(r"[A-Za-z_]\w*", var) or name not in items:
+                    raise VaultError("ভল্টে নেই বা ভুল নাম: " + spec)
+                env[var] = items[name]
+            os.close(lock)
+            os.execvpe(cmd[0], cmd, env)
+    except KeyboardInterrupt:
+        return 130
+    except (VaultError, OSError, ValueError, KeyError, EOFError) as e:
+        print("sa-vault:", e, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

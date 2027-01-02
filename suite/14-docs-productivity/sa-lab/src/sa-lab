@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""sa-lab: offline Bangla cyber security practice lab. Everything is generated locally."""
+import argparse, base64, hashlib, hmac, json, os, random, shutil, sqlite3, sys
+
+VERSION = "1.0.0"
+
+# id: (title, task, hint, lesson)
+LABS = {
+    1: ("Base64 খোলস", "note.txt-এর লেখাটা দুইবার মোড়ানো। ভেতরের SA{...} বের করুন।",
+        "base64 -d দুইবার", "Encoding গোপন রাখে না; যে কেউ খুলতে পারে।"),
+    2: ("লগে অনুপ্রবেশকারী", "auth.log-এ কোন IP বারবার ব্যর্থ হয়ে শেষে ঢুকে পড়েছে? উত্তর: IP",
+        "grep Accepted, তারপর সেই IP-র Failed গুনুন", "ব্যর্থ লগইন সীমিত করুন, SSH-এ key ব্যবহার করুন।"),
+    3: ("দুর্বল PIN", "hash.txt-এ salt ও SHA-256(salt+PIN) আছে। ৪ অঙ্কের PIN কত?",
+        "Python-এ 0000-9999 সব চেষ্টা করুন", "ছোট PIN মুহূর্তে ভাঙে; লম্বা পাসওয়ার্ড ও ধীর KDF দরকার।"),
+    4: ("এক বাইটের XOR", "secret.hex একটি বাইট দিয়ে XOR করা। SA{...} বের করুন।",
+        "০-২৫৫ সব key চেষ্টা করুন", "নিজের বানানো সহজ এনক্রিপশনে ভরসা করবেন না।"),
+    5: ("নকল লিংক", "আসল সাইট bank.example। urls.txt-এর কোন নম্বরের লিংকটি নকল?",
+        "প্রথম / এর আগের অংশের একদম ডান দিক দেখুন", "ডোমেইন পড়তে হয় ডান থেকে বামে।"),
+    6: ("SQL Injection", "চালান: sa-lab login USER PASS — পাসওয়ার্ড না জেনে admin হয়ে ঢুকুন, তারপর পাওয়া SA{...} জমা দিন।",
+        "username-এ ' আর -- এর কাজ ভাবুন", "Query-তে string জোড়া দেবেন না; parameter (?) ব্যবহার করুন।"),
+    7: ("খোলা অনুমতি", "files ফোল্ডারে কোন স্ক্রিপ্টে সবাই লিখতে পারে? উত্তর: ফাইলের নাম",
+        "ls -l, বা find -perm -002", "World-writable স্ক্রিপ্ট অন্যে বদলে দিতে পারে; chmod o-w দিন।"),
+    8: ("বাইনারিতে গোপন কী", "app.bin-এর ভেতরে লুকানো SA{...} বের করুন।",
+        "strings app.bin | grep SA", "অ্যাপের ভেতরে রাখা গোপন কী গোপন থাকে না।"),
+}
+
+
+class LabError(Exception):
+    pass
+
+
+def home():
+    folder = os.environ.get("SA_LAB_HOME") or os.path.expanduser("~/.sa-lab")
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    return folder
+
+
+def state():
+    path = os.path.join(home(), "state.json")
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        s = {"seed": os.urandom(16).hex(), "done": []}
+        save(s)
+        return s
+
+
+def save(s):
+    path = os.path.join(home(), "state.json")
+    with open(path + ".tmp", "w") as f:
+        json.dump(s, f)
+    os.replace(path + ".tmp", path)
+
+
+def build(n, s):
+    """Return (files, answer). Same seed gives the same lab every time."""
+    mac = hmac.new(bytes.fromhex(s["seed"]), str(n).encode(), hashlib.sha256).hexdigest()
+    rnd, flag = random.Random(mac), "SA{" + mac[:10] + "}"
+    if n == 1:
+        return {"note.txt": base64.b64encode(base64.b64encode(flag.encode())) + b"\n"}, flag
+    if n == 2:
+        bad, user = f"203.0.113.{rnd.randint(2, 250)}", f"198.51.100.{rnd.randint(2, 250)}"
+        noise = f"192.0.2.{rnd.randint(2, 250)}"
+        lines = [f"Failed password for root from {bad}"] * 14 + [f"Failed password for admin from {noise}"] * 20
+        lines += [f"Accepted password for rahim from {user}", f"Failed password for rahim from {user}"]
+        rnd.shuffle(lines)
+        lines.append(f"Accepted password for root from {bad}")
+        text = "".join(f"Jan 01 10:{i:02d}:00 phone sshd: {x}\n" for i, x in enumerate(lines))
+        return {"auth.log": text.encode()}, bad
+    if n == 3:
+        pin, salt = f"{rnd.randrange(10000):04d}", mac[20:28]
+        digest = hashlib.sha256((salt + pin).encode()).hexdigest()
+        return {"hash.txt": f"salt={salt}\nsha256={digest}\n".encode()}, pin
+    if n == 4:
+        key = rnd.randrange(1, 256)
+        return {"secret.hex": bytes(c ^ key for c in flag.encode()).hex().encode() + b"\n"}, flag
+    if n == 5:
+        fake = "https://bank.example.account-check.invalid/login"
+        urls = ["https://bank.example/login", "https://m.bank.example/", "https://help.bank.example/reset",
+                "https://bank.example/offers?from=sms.invalid", fake]
+        rnd.shuffle(urls)
+        return {"urls.txt": "".join(f"{i}. {u}\n" for i, u in enumerate(urls, 1)).encode()}, str(urls.index(fake) + 1)
+    if n == 6:
+        return {}, flag
+    if n == 7:
+        names = [f"{x}.sh" for x in ("backup", "clean", "report", "sync", "update")]
+        return {"files/" + x: b"#!/bin/sh\necho ok\n" for x in names}, rnd.choice(names)
+    noise = lambda: bytes(rnd.randrange(128, 256) for _ in range(600))
+    return {"app.bin": noise() + b"\0api_key=" + flag.encode() + b"\0" + noise()}, flag
+
+
+def number(text):
+    if not text.isdigit() or int(text) not in LABS:
+        raise LabError(f"১ থেকে {len(LABS)}-এর মধ্যে নম্বর দিন")
+    return int(text)
+
+
+def start(n, s):
+    files, answer = build(n, s)
+    folder = os.path.join(home(), "work", f"{n:02d}")
+    shutil.rmtree(folder, ignore_errors=True)
+    os.makedirs(folder)
+    for name, data in files.items():
+        path = os.path.join(folder, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+        if n == 7:
+            os.chmod(path, 0o757 if os.path.basename(path) == answer else 0o755)
+    print(f"ল্যাব {n}: {LABS[n][0]}\n{LABS[n][1]}\nফোল্ডার: {folder}\nজমা: sa-lab check {n} উত্তর")
+
+
+def login(user, password, s):
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE users(name TEXT, pass TEXT)")
+    db.execute("INSERT INTO users VALUES('admin', ?)", (os.urandom(16).hex(),))
+    query = f"SELECT name FROM users WHERE name='{user}' AND pass='{password}'"  # vulnerable on purpose
+    print("query:", query)
+    try:
+        row = db.execute(query).fetchone()
+    except (sqlite3.Error, sqlite3.Warning) as e:
+        raise LabError("SQL ভুল: " + str(e))
+    if row and row[0] == "admin":
+        print("admin হিসেবে ঢুকেছেন:", build(6, s)[1])
+        return 0
+    print("লগইন ব্যর্থ")
+    return 1
+
+
+def main():
+    p = argparse.ArgumentParser(prog="sa-lab", description="অফলাইন বাংলা সাইবার-নিরাপত্তা অনুশীলন ল্যাব")
+    p.add_argument("--version", action="version", version=VERSION)
+    p.add_argument("cmd", nargs="?", default="list", choices=["list", "start", "hint", "check", "login", "reset"])
+    p.add_argument("args", nargs=argparse.REMAINDER)
+    n = p.parse_args()
+    want = {"list": 0, "reset": 0, "start": 1, "hint": 1, "check": 2, "login": 2}[n.cmd]
+    try:
+        if len(n.args) != want:
+            raise LabError(f"'{n.cmd}' এর সঙ্গে {want}টি মান লাগে")
+        s = state()
+        if n.cmd == "list":
+            for i, lab in LABS.items():
+                print("✔" if i in s["done"] else "·", i, lab[0])
+            print(f"সমাধান: {len(s['done'])}/{len(LABS)}  |  শুরু: sa-lab start 1")
+        elif n.cmd == "reset":
+            shutil.rmtree(os.path.join(home(), "work"), ignore_errors=True)
+            os.unlink(os.path.join(home(), "state.json"))
+            print("সব মুছে নতুন করে শুরু")
+        elif n.cmd == "start":
+            start(number(n.args[0]), s)
+        elif n.cmd == "hint":
+            print(LABS[number(n.args[0])][2])
+        elif n.cmd == "login":
+            return login(n.args[0], n.args[1], s)
+        else:
+            i = number(n.args[0])
+            if n.args[1].strip() != build(i, s)[1]:
+                print("ঠিক হয়নি। সাহায্য: sa-lab hint", i)
+                return 1
+            if i not in s["done"]:
+                s["done"].append(i)
+                save(s)
+            print("সঠিক!", LABS[i][3])
+    except (LabError, OSError, ValueError) as e:
+        print("sa-lab:", e, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

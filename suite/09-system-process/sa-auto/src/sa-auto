@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""sa-auto: run commands when time, battery, charger or Wi-Fi events happen."""
+import argparse, fcntl, glob, json, os, re, shlex, shutil, subprocess, sys, tempfile, time
+
+VERSION = "1.0.0"
+KINDS = ("every", "at", "battery-below", "battery-above", "charging", "unplugged", "wifi-on", "wifi-off")
+
+
+class AutoError(Exception):
+    pass
+
+
+def home():
+    d = os.environ.get("SA_AUTO_HOME") or os.path.expanduser("~/.sa-auto")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    return d
+
+
+def load(name, default):
+    try:
+        with open(os.path.join(home(), name)) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return default
+
+
+def save(name, data):
+    fd, tmp = tempfile.mkstemp(dir=home())
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, os.path.join(home(), name))
+
+
+def output(cmd):
+    if not shutil.which(cmd[0]):
+        return None
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def battery():
+    """(percent, charging) or (None, None) when Android does not let us read it."""
+    base = os.environ.get("SA_AUTO_POWER", "/sys/class/power_supply")
+    for d in sorted(glob.glob(os.path.join(base, "*"))):
+        try:
+            with open(os.path.join(d, "type")) as f:
+                if f.read().strip() != "Battery":
+                    continue
+            with open(os.path.join(d, "capacity")) as f:
+                level = int(f.read())
+            with open(os.path.join(d, "status")) as f:
+                return level, f.read().strip() in ("Charging", "Full")
+        except (OSError, ValueError):
+            pass
+    try:
+        info = json.loads(output(["termux-battery-status"]) or "")
+        return int(info["percentage"]), info["status"] in ("CHARGING", "FULL")
+    except (ValueError, KeyError, TypeError):
+        return None, None
+
+
+def wifi():
+    text = os.environ.get("SA_AUTO_IFCONFIG")
+    if text is not None:
+        try:
+            with open(text) as f:
+                text = f.read()
+        except OSError:
+            return None
+    else:
+        text = output(["ifconfig"])
+    if not text or not re.search(r"^\S", text, re.M):
+        return None
+    return any(b.startswith("wlan") and re.search(r"inet (addr:)?\d", b) for b in re.split(r"\n(?=\S)", text))
+
+
+def seconds(text):
+    m = re.fullmatch(r"(\d+)([smhd])", text)
+    if not m or not int(m[1]):
+        raise AutoError("সময় লিখুন 30s, 5m, 2h, 1d আকারে")
+    return int(m[1]) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[m[2]]
+
+
+def check_value(kind, value):
+    if kind == "every":
+        seconds(value or "")
+    elif kind == "at":
+        if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", value or ""):
+            raise AutoError("সময় লিখুন HH:MM (২৪ ঘণ্টা)")
+    elif kind.startswith("battery"):
+        if not (value or "").isdigit() or not 0 <= int(value) <= 100:
+            raise AutoError("ব্যাটারি ০-১০০ দিন")
+    elif value:
+        raise AutoError(kind + "-এ আলাদা মান লাগে না")
+
+
+def condition(rule):
+    kind, value = rule["when"], rule["value"]
+    if kind.startswith("wifi"):
+        w = wifi()
+        return None if w is None else w == (kind == "wifi-on")
+    level, charging = battery()
+    if level is None:
+        return None
+    if kind == "battery-below":
+        return level < int(value)
+    if kind == "battery-above":
+        return level > int(value)
+    return charging == (kind == "charging")
+
+
+def due(rule, st, now):
+    if rule["when"] == "every":
+        if now - st.get("last", 0) < seconds(rule["value"]):
+            return False
+        st["last"] = now
+        return True
+    if rule["when"] == "at":
+        t = time.localtime(now)
+        today = time.strftime("%F", t)
+        if time.strftime("%H:%M", t) != rule["value"] or st.get("day") == today:
+            return False
+        st["day"] = today
+        return True
+    current = condition(rule)
+    if current is None:
+        return False
+    previous, st["true"] = st.get("true", False), current
+    return current and not previous  # only on the change, not every tick
+
+
+def tick(running, now):
+    rules, state = load("rules.json", {}), load("state.json", {})
+    for name, rule in rules.items():
+        st = state.setdefault(name, {})
+        if not due(rule, st, now):
+            continue
+        if name in running and running[name].poll() is None:
+            print(name, "আগেরটা এখনো চলছে, বাদ দেওয়া হলো", flush=True)
+            continue
+        print(time.strftime("%F %T"), "চালু:", name, flush=True)
+        with open(os.path.join(home(), name + ".log"), "ab") as log:
+            try:
+                running[name] = subprocess.Popen(rule["cmd"], cwd=rule["cwd"], stdin=subprocess.DEVNULL,
+                                                 stdout=log, stderr=subprocess.STDOUT)
+            except OSError as e:
+                print(name, "চালানো গেল না:", e, file=sys.stderr)
+    save("state.json", {k: v for k, v in state.items() if k in rules})
+
+
+def main():
+    p = argparse.ArgumentParser(prog="sa-auto", description="সময়/ব্যাটারি/Wi-Fi ঘটনায় স্বয়ংক্রিয় কাজ")
+    p.add_argument("--version", action="version", version=VERSION)
+    sub = p.add_subparsers(dest="do", required=True)
+    a = sub.add_parser("add", usage="sa-auto add NAME --when KIND [--value V] -- কমান্ড")
+    a.add_argument("name")
+    a.add_argument("--when", choices=KINDS, required=True)
+    a.add_argument("--value")
+    sub.add_parser("rm").add_argument("name")
+    for x in ("list", "run", "once", "status"):
+        sub.add_parser(x)
+    argv = sys.argv[1:]
+    cut = argv.index("--") if "--" in argv else len(argv)
+    n = p.parse_args(argv[:cut])  # everything after -- is the command, untouched
+    n.cmd = argv[cut + 1:]
+    try:
+        if n.do == "add":
+            cmd = n.cmd
+            if not re.fullmatch(r"[A-Za-z0-9][\w-]{0,40}", n.name) or not cmd:
+                raise AutoError("সঠিক নাম ও কমান্ড দিন")
+            check_value(n.when, n.value)
+            rules = load("rules.json", {})
+            rules[n.name] = {"when": n.when, "value": n.value, "cmd": cmd, "cwd": os.getcwd()}
+            save("rules.json", rules)
+            print("যোগ হলো:", n.name, "(চালু করতে: sa-auto run)")
+        elif n.do == "rm":
+            rules = load("rules.json", {})
+            if rules.pop(n.name, None) is None:
+                raise AutoError("নেই: " + n.name)
+            save("rules.json", rules)
+        elif n.do == "list":
+            for name, r in load("rules.json", {}).items():
+                print(name, "|", r["when"], r["value"] or "", "|", shlex.join(r["cmd"]))
+        elif n.do == "status":
+            level, charging = battery()
+            w = wifi()
+            print("ব্যাটারি:", "পড়া যায় না" if level is None else f"{level}% {'চার্জ হচ্ছে' if charging else ''}")
+            print("Wi-Fi:", "পড়া যায় না" if w is None else "যুক্ত" if w else "যুক্ত নয়")
+        else:
+            lock = os.open(os.path.join(home(), "lock"), os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise AutoError("sa-auto আগে থেকেই চলছে")
+            running = {}
+            if n.do == "once":
+                tick(running, time.time())
+                for child in running.values():
+                    child.wait()
+            else:
+                print("চলছে, থামাতে Ctrl+C", flush=True)
+                while True:
+                    tick(running, time.time())
+                    time.sleep(20)
+    except KeyboardInterrupt:
+        return 130
+    except (AutoError, OSError, ValueError, KeyError) as e:
+        print("sa-auto:", e, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

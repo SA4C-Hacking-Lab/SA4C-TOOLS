@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""sa-shield: security check-up of your own phone with a score. Reads only, changes nothing."""
+import argparse, datetime, json, os, re, shutil, stat, subprocess, sys
+
+VERSION = "1.0.0"
+
+
+def properties():
+    path = os.environ.get("SA_SHIELD_PROPS")
+    try:
+        if path:
+            with open(path) as f:
+                text = f.read()
+        else:
+            text = subprocess.run(["getprop"], capture_output=True, text=True, timeout=15).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    return dict(re.findall(r"^\[([^\]]+)\]: \[(.*)\]$", text, re.M))
+
+
+def check(result, weight, title, advice=""):
+    """result: True (good), False (problem) or None (could not read)."""
+    return {"ok": result, "weight": weight, "title": title, "advice": advice if result is False else ""}
+
+
+def device_checks(p, today):
+    try:
+        age = (today - datetime.date.fromisoformat(p["ro.build.version.security_patch"])).days
+    except (KeyError, ValueError):
+        age = None
+    boot = p.get("ro.boot.verifiedbootstate")
+    crypto = p.get("ro.crypto.state")
+    tags = p.get("ro.build.tags")
+    adb = p.get("service.adb.tcp.port")
+    yield check(None if age is None else age <= 120, 25,
+                "নিরাপত্তা প্যাচ" + ("" if age is None else f" {age} দিন পুরোনো"), "Settings থেকে সিস্টেম আপডেট করুন")
+    yield check(None if not boot else boot == "green", 15, f"Verified boot: {boot or '?'}",
+                "bootloader আনলক বা সিস্টেম বদলানো থাকতে পারে")
+    yield check(None if not crypto else crypto == "encrypted", 15, "স্টোরেজ এনক্রিপশন", "ডিভাইস এনক্রিপ্ট করুন")
+    yield check(None if not tags else "test-keys" not in tags, 10, "অফিসিয়াল key দিয়ে বানানো সিস্টেম",
+                "test-keys ROM বিশ্বাসযোগ্য নয়")
+    yield check(None if not p else adb in (None, "", "-1", "0"), 10, "নেটওয়ার্কে ADB বন্ধ",
+                "Wireless/TCP adb বন্ধ করুন")
+    default = "/system/bin/su:/system/xbin/su:/sbin/su:/su/bin/su"
+    rooted = any(os.path.exists(x) for x in os.environ.get("SA_SHIELD_SU_PATHS", default).split(":")) or bool(shutil.which("su"))
+    yield check(not rooted if p else None, 10, "su ফাইল পাওয়া যায়নি", "root থাকলে অ্যাপ পুরো ফোনের নিয়ন্ত্রণ পেতে পারে")
+
+
+def home_checks(home):
+    keys, loose, history = [], [], []
+    ssh = os.path.join(home, ".ssh")
+    if os.path.isdir(ssh):
+        for name in sorted(os.listdir(ssh)):
+            path = os.path.join(ssh, name)
+            try:
+                if not os.path.isfile(path):
+                    continue
+                with open(path, "rb") as f:
+                    head = f.read(4096)
+                if b"PRIVATE KEY" not in head:
+                    continue
+                if os.stat(path).st_mode & 0o077:
+                    loose.append(name)
+                r = subprocess.run(["ssh-keygen", "-y", "-P", "", "-f", path], capture_output=True, timeout=15) \
+                    if shutil.which("ssh-keygen") else None
+                if r and r.returncode == 0:
+                    keys.append(name)
+            except (OSError, subprocess.SubprocessError):
+                pass
+    rx = re.compile(r"gh[pousr]_[A-Za-z0-9]{36}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|\bsk-[A-Za-z0-9_-]{32,}"
+                    r"|(?i:password|token|api_key)=['\"]?[^\s'\"$]{6,}|://[^/\s:]+:[^/\s@$]+@")
+    for name in (".bash_history", ".zsh_history", ".python_history", ".git-credentials", ".netrc"):
+        try:
+            with open(os.path.join(home, name), errors="replace") as f:
+                if name == ".netrc":
+                    found = "password" in f.read(1 << 20)
+                else:
+                    found = bool(rx.search(f.read(4 << 20)))
+            if found:
+                history.append(name)
+        except OSError:
+            pass
+    yield check(not loose, 10, "SSH key-র অনুমতি", "chmod 600: " + ", ".join(loose))
+    yield check(not keys, 5, "SSH key-তে পাসফ্রেজ", "ssh-keygen -p দিন: " + ", ".join(keys))
+    yield check(not history, 15, "history/credential ফাইলে গোপন তথ্য নেই",
+                "key বদলান ও মুছুন (sa-vault ব্যবহার করুন): " + ", ".join(history))
+
+
+def score(checks):
+    known = [c for c in checks if c["ok"] is not None]
+    total = sum(c["weight"] for c in known)
+    return (round(100 * sum(c["weight"] for c in known if c["ok"]) / total) if total else None,
+            round(100 * total / sum(c["weight"] for c in checks)))
+
+
+def main():
+    p = argparse.ArgumentParser(prog="sa-shield", description="নিজের ফোনের নিরাপত্তা অডিট ও স্কোর")
+    p.add_argument("--version", action="version", version=VERSION)
+    p.add_argument("--json", action="store_true")
+    n = p.parse_args()
+    checks = [*device_checks(properties(), datetime.date.today()), *home_checks(os.path.expanduser("~"))]
+    value, coverage = score(checks)
+    if n.json:
+        print(json.dumps({"score": value, "coverage": coverage, "checks": checks}, ensure_ascii=False))
+        return 0
+    for c in checks:
+        mark = {True: "✔", False: "✘", None: "?"}[c["ok"]]
+        print(mark, c["title"])
+        if c["advice"]:
+            print("    →", c["advice"])
+    print(f"\nস্কোর: {'—' if value is None else value}/100 (যাচাই করা গেছে {coverage}%)")
+    print("? মানে পড়া যায়নি, স্কোরে ধরা হয়নি। পূর্ণ স্কোর মানেই ফোন নিরাপদ নয়।")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

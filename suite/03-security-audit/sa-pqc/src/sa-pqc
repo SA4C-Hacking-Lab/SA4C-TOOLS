@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""sa-pqc: find cryptography that a large quantum computer would break (RSA, ECC, DH). Offline."""
+import argparse, base64, binascii, json, os, re, signal, sys
+
+VERSION = "1.0.0"
+MAX = 2 << 20
+SKIP = {".git", "node_modules", "__pycache__", ".gradle", "target", "build", "dist"}
+# DER object identifiers, matched inside decoded PEM blocks.
+OIDS = [("RSA", "06092a864886f70d010101"), ("RSA স্বাক্ষর", "06092a864886f70d01010b"),
+        ("RSA স্বাক্ষর (SHA-1)", "06092a864886f70d010105"), ("ECC", "06072a8648ce3d0201"),
+        ("ECDSA স্বাক্ষর", "06082a8648ce3d0403"), ("Ed25519", "06032b6570"), ("X25519", "06032b656e"),
+        ("DH", "06092a864886f70d010301"), ("DSA", "06072a8648ce380401")]
+CODE = [
+    ("RSA", r"\bRSA\.(generate|importKey|import_key)|\brsa\.generate_private_key|\bRS(256|384|512)\b|\bPS(256|384|512)\b|getInstance\(\s*\"[^\"]*RSA|generateKeyPair(Sync)?\(\s*['\"]rsa|\brsa\.GenerateKey|\bssh-rsa\b"),
+    ("ECC", r"\bec\.generate_private_key|\bES(256|384|512)\b|\bECDSA\b|\bECDHE?\b|getInstance\(\s*\"EC\"|\becdsa\.GenerateKey|\becdsa-sha2-|createECDH"),
+    ("Ed25519/X25519", r"\b(Ed25519|X25519|ssh-ed25519|curve25519-sha256)\b"),
+    ("DH", r"\bdiffie-hellman-group|createDiffieHellman|\bDHParameterSpec\b|\bDHE-"),
+]
+CODE = [(name, re.compile(rx)) for name, rx in CODE]
+SAFE_HINT = re.compile(r"ML-?KEM|ML-?DSA|SLH-?DSA|mlkem768|sntrup761", re.I)
+PEM = re.compile(rb"-----BEGIN ([A-Z0-9 ]+)-----(.*?)-----END \1-----", re.S)
+ADVICE = {"sign": "স্বাক্ষরের বিকল্প: ML-DSA (FIPS 204) বা SLH-DSA (FIPS 205)",
+          "exchange": "key আদান-প্রদানের বিকল্প: ML-KEM (FIPS 203), আপাতত hybrid ভাবে"}
+
+
+def scan_bytes(data):
+    """Return sorted {(line, algorithm, kind)} and whether post-quantum names appear."""
+    found = set()
+    for m in PEM.finditer(data):
+        line = data.count(b"\n", 0, m.start()) + 1
+        label = m.group(1).decode()
+        body = re.sub(rb"(?m)^[A-Za-z-]+:.*$", b"", m.group(2).replace(b"\\n", b"\n"))
+        try:
+            der = base64.b64decode(re.sub(rb"\s", b"", body))
+        except (binascii.Error, ValueError):
+            continue
+        if label == "OPENSSH PRIVATE KEY":
+            for tag, name in ((b"ssh-rsa", "RSA"), (b"ssh-ed25519", "Ed25519"), (b"ecdsa-sha2-", "ECC")):
+                if tag in der:
+                    found.add((line, name, label))
+            continue
+        for name, oid in OIDS:
+            if bytes.fromhex(oid) in der:
+                found.add((line, name, label))
+        if label in ("RSA PRIVATE KEY", "RSA PUBLIC KEY"):
+            found.add((line, "RSA", label))
+        elif label == "EC PRIVATE KEY":
+            found.add((line, "ECC", label))
+    text = PEM.sub(lambda m: b"\n" * m.group(0).count(b"\n"), data).decode("utf-8", "replace")
+    for number, line in enumerate(text.split("\n"), 1):
+        for name, rx in CODE:
+            if rx.search(line):
+                found.add((number, name, "code/config"))
+    return sorted(found), bool(SAFE_HINT.search(text))
+
+
+def walk(path):
+    if os.path.isfile(path):
+        yield path
+        return
+
+    def fail(error):
+        raise error
+
+    for base, dirs, files in os.walk(path, onerror=fail):
+        dirs[:] = [d for d in dirs if d not in SKIP]
+        for name in sorted(files):
+            yield os.path.join(base, name)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-pqc", description="কোয়ান্টাম-দুর্বল এনক্রিপশন খোঁজা")
+    p.add_argument("path", nargs="?", default=".")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--version", action="version", version=VERSION)
+    a = p.parse_args(argv)
+    if not os.path.exists(a.path):
+        print("sa-pqc: পথ নেই: %s" % a.path, file=sys.stderr)
+        return 2
+    results, skipped, files, pq = [], [], 0, False
+    try:
+        for path in walk(a.path):
+            if os.path.islink(path) or not os.path.isfile(path):
+                skipped.append(path)
+                continue
+            try:
+                if os.path.getsize(path) > MAX:
+                    skipped.append(path)
+                    continue
+                with open(path, "rb") as f:
+                    data = f.read()
+            except OSError:
+                skipped.append(path)
+                continue
+            if b"\0" in data:
+                skipped.append(path)
+                continue
+            files += 1
+            found, hint = scan_bytes(data)
+            pq = pq or hint
+            results += [{"file": path, "line": n, "algorithm": alg, "kind": kind} for n, alg, kind in found]
+    except OSError as e:
+        print("sa-pqc: %s" % e, file=sys.stderr)
+        return 2
+    if a.json:
+        print(json.dumps({"scanned": files, "skipped": skipped, "findings": results,
+                          "post_quantum_names_seen": pq}, ensure_ascii=False, indent=1))
+    else:
+        for r in results:
+            safe = "".join(c if c.isprintable() else "?" for c in r["file"])
+            print("%s:%d  %s  (%s)" % (safe, r["line"], r["algorithm"], r["kind"]))
+        print("\n%d ফাইল পড়া হয়েছে, %d বাদ (বড়/বাইনারি/symlink), %d টি চিহ্ন" % (files, len(skipped), len(results)))
+        if results:
+            print(ADVICE["sign"] + "\n" + ADVICE["exchange"])
+        else:
+            print("পরিচিত চিহ্ন পাওয়া যায়নি; এটি পুরো নিশ্চয়তা নয়।")
+    return 1 if results else 0
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

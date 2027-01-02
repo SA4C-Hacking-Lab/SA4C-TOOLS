@@ -1,0 +1,1 @@
+{"id":"T_SHIELD","name":"sa-shield","version":"1.0.0","package":"sa-shield","arch":"all","depends":["python"],"license":"Apache-2.0","third_party":[],"status":"complete-host-tested","device_tested":false}

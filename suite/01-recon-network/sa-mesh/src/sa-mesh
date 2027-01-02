@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""sa-mesh: send a file phone-to-phone over local Wi-Fi/hotspot, encrypted, without internet."""
+import argparse, base64, hashlib, hmac, json, os, re, shutil, socket, ssl, subprocess, sys, tempfile, time
+
+VERSION = "1.0.0"
+PORT = 8740
+CHUNK = 65536
+TRIES = 5
+
+
+class MeshError(Exception):
+    pass
+
+
+def make_code(fp, token):
+    s = base64.b32encode(fp + token).decode()
+    return "-".join(s[i:i + 4] for i in range(0, len(s), 4))
+
+
+def read_code(text):
+    s = re.sub(r"[\s-]", "", text).upper()
+    if not re.fullmatch(r"[A-Z2-7]{24}", s):
+        raise MeshError("কোড সঠিক নয় (২৪টি অক্ষর/সংখ্যা হওয়ার কথা)")
+    raw = base64.b32decode(s)
+    return raw[:10], raw[10:]
+
+
+def make_cert(folder):
+    if not shutil.which("openssl"):
+        raise MeshError("openssl নেই: sa install openssl-tool")
+    key, crt = os.path.join(folder, "k.pem"), os.path.join(folder, "c.pem")
+    r = subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+                        "-nodes", "-days", "2", "-subj", "/CN=sa-mesh", "-keyout", key, "-out", crt],
+                       capture_output=True)
+    if r.returncode:
+        raise MeshError("সার্টিফিকেট তৈরি হলো না: " + r.stderr.decode(errors="replace")[-200:])
+    with open(crt) as f:
+        der = ssl.PEM_cert_to_DER_cert(f.read())
+    return crt, key, hashlib.sha256(der).digest()[:10]
+
+
+def recv_exact(s, n):
+    data = b""
+    while len(data) < n:
+        part = s.recv(n - len(data))
+        if not part:
+            raise MeshError("সংযোগ মাঝপথে বন্ধ হয়েছে")
+        data += part
+    return data
+
+
+def my_addresses():
+    found = []
+    try:
+        out = subprocess.run(["ifconfig"], capture_output=True, text=True, timeout=5).stdout
+        found = [a for a in re.findall(r"inet (?:addr:)?(\d+\.\d+\.\d+\.\d+)", out) if not a.startswith("127.")]
+    except (OSError, subprocess.SubprocessError):
+        pass
+    if not found:
+        u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            u.connect(("10.255.255.255", 1))
+            found = [u.getsockname()[0]]
+        except OSError:
+            pass
+        finally:
+            u.close()
+    return found
+
+
+def file_hash(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for part in iter(lambda: f.read(CHUNK), b""):
+            h.update(part)
+    return h.hexdigest()
+
+
+def send(path, port, wait, bind):
+    if not os.path.isfile(path):
+        raise MeshError("ফাইল নেই (ফোল্ডার হলে আগে tar/zip করুন): " + path)
+    head = json.dumps({"name": os.path.basename(path), "size": os.path.getsize(path),
+                       "sha256": file_hash(path)}).encode() + b"\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        crt, key, fp = make_cert(tmp)
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+        ctx.load_cert_chain(crt, key)
+        token = os.urandom(5)
+        with socket.socket() as srv:
+            srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            srv.bind((bind, port))
+            srv.listen(4)
+            port = srv.getsockname()[1]
+            print("কোড:", make_code(fp, token))
+            for a in my_addresses() or ["<এই-ফোনের-IP>"]:
+                print(f"অন্য ফোনে: sa-mesh recv {a} কোড --port {port}")
+            sys.stdout.flush()
+            end, bad = time.monotonic() + wait, 0
+            while bad < TRIES:
+                left = end - time.monotonic()
+                if left <= 0:
+                    raise MeshError("সময় শেষ, কেউ নেয়নি")
+                srv.settimeout(left)
+                try:
+                    conn, addr = srv.accept()
+                except socket.timeout:
+                    continue
+                checked = False
+                try:
+                    conn.settimeout(20)
+                    with ctx.wrap_socket(conn, server_side=True) as s:
+                        if not hmac.compare_digest(recv_exact(s, 5), token):
+                            bad += 1
+                            print("ভুল কোড দিয়ে চেষ্টা:", addr[0], file=sys.stderr)
+                            continue
+                        checked = True
+                        s.sendall(head)
+                        with open(path, "rb") as f:
+                            for part in iter(lambda: f.read(CHUNK), b""):
+                                s.sendall(part)
+                        if recv_exact(s, 2) == b"OK":
+                            print("পাঠানো ও যাচাই সম্পন্ন:", addr[0])
+                            return
+                except (OSError, MeshError) as e:
+                    print("সংযোগ ব্যর্থ:", e, file=sys.stderr)
+                    if not checked:
+                        conn.close()
+            raise MeshError("বারবার ভুল কোড, বন্ধ করা হলো")
+
+
+def safe_name(name):
+    if not isinstance(name, str) or name in ("", ".", "..") or os.path.basename(name) != name \
+            or not name.isprintable() or len(name.encode()) > 200:
+        raise MeshError("প্রেরকের ফাইলের নাম নিরাপদ নয়")
+    return name
+
+
+def reserve(folder, name):
+    stem, ext = os.path.splitext(name)
+    for i in range(1000):
+        path = os.path.join(folder, f"{stem}-{i}{ext}" if i else name)
+        try:
+            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+            return path
+        except FileExistsError:
+            pass
+    raise MeshError("একই নামের অনেক ফাইল আছে")
+
+
+def recv(host, code, port, folder):
+    fp, token = read_code(code)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE  # the certificate is pinned to the code below
+    with socket.create_connection((host, port), timeout=20) as raw, ctx.wrap_socket(raw) as s:
+        if not hmac.compare_digest(hashlib.sha256(s.getpeercert(binary_form=True)).digest()[:10], fp):
+            raise MeshError("প্রেরকের পরিচয় কোডের সঙ্গে মেলে না! মাঝখানে কেউ থাকতে পারে")
+        s.sendall(token)
+        line = b""
+        while not line.endswith(b"\n"):
+            if len(line) > 4096:
+                raise MeshError("হেডার অস্বাভাবিক বড়")
+            line += recv_exact(s, 1)
+        meta = json.loads(line)
+        name, size, digest = safe_name(meta.get("name")), meta.get("size"), meta.get("sha256")
+        if type(size) is not int or size < 0:
+            raise MeshError("ফাইলের আকার সঠিক নয়")
+        os.makedirs(folder, exist_ok=True)
+        if size > shutil.disk_usage(folder).free:
+            raise MeshError("জায়গা যথেষ্ট নেই")
+        fd, tmp = tempfile.mkstemp(prefix=".sa-mesh-", dir=folder)
+        try:
+            h, left = hashlib.sha256(), size
+            with os.fdopen(fd, "wb") as f:
+                while left:
+                    part = s.recv(min(CHUNK, left))
+                    if not part:
+                        raise MeshError("সংযোগ মাঝপথে বন্ধ হয়েছে")
+                    f.write(part)
+                    h.update(part)
+                    left -= len(part)
+            if h.hexdigest() != digest:
+                raise MeshError("হ্যাশ মেলেনি, ফাইল রাখা হলো না")
+            path = reserve(folder, name)
+            os.replace(tmp, path)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+        s.sendall(b"OK")
+        print("পাওয়া গেছে ও যাচাই হয়েছে:", path)
+
+
+def main():
+    p = argparse.ArgumentParser(prog="sa-mesh", description="ইন্টারনেট ছাড়া ফোন-টু-ফোন এনক্রিপ্টেড ফাইল শেয়ার")
+    p.add_argument("--version", action="version", version=VERSION)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    a = sub.add_parser("send")
+    a.add_argument("file")
+    a.add_argument("--timeout", type=int, default=300)
+    a.add_argument("--bind", default="0.0.0.0")
+    b = sub.add_parser("recv")
+    b.add_argument("host")
+    b.add_argument("code")
+    b.add_argument("--dir", default=".")
+    for x in (a, b):
+        x.add_argument("--port", type=int, default=PORT)
+    n = p.parse_args()
+    try:
+        if n.cmd == "send":
+            send(n.file, n.port, n.timeout, n.bind)
+        else:
+            recv(n.host, n.code, n.port, n.dir)
+    except KeyboardInterrupt:
+        return 130
+    except (MeshError, OSError, ValueError, AttributeError) as e:
+        print("sa-mesh:", e, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

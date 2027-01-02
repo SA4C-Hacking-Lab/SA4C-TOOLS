@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""sa-resume: long jobs in steps. If Android kills them, continue from the unfinished step."""
+import argparse, fcntl, json, os, re, signal, subprocess, sys, tempfile, time
+
+VERSION = "1.0.0"
+
+
+class ResumeError(Exception):
+    pass
+
+
+def home():
+    d = os.environ.get("SA_RESUME_HOME") or os.path.expanduser("~/.sa-resume")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    return d
+
+
+def path_of(name):
+    if not re.fullmatch(r"[A-Za-z0-9][\w-]{0,60}", name):
+        raise ResumeError("নামে শুধু অক্ষর, সংখ্যা, - ও _ চলবে")
+    return os.path.join(home(), name + ".json")
+
+
+def load(name):
+    try:
+        with open(path_of(name)) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        raise ResumeError("এই নামে কাজ নেই: " + name)
+
+
+def save(name, job):
+    fd, tmp = tempfile.mkstemp(dir=home())
+    with os.fdopen(fd, "w") as f:
+        json.dump(job, f, ensure_ascii=False)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path_of(name))
+
+
+def locked(name):
+    fd = os.open(path_of(name) + ".lock", os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        raise ResumeError("এই কাজ এখন চলছে")
+    return fd
+
+
+def new(name, source):
+    if os.path.exists(path_of(name)):
+        raise ResumeError("এই নাম আগে থেকেই আছে")
+    with sys.stdin if source == "-" else open(source) as f:
+        steps = [x.strip() for x in f if x.strip() and not x.lstrip().startswith("#")]
+    if not steps:
+        raise ResumeError("কোনো ধাপ নেই")
+    save(name, {"cwd": os.getcwd(), "steps": steps, "done": 0, "note": ""})
+    print(f"{name}: {len(steps)}টি ধাপ। চালাতে: sa-resume run {name}")
+
+
+def run(name, retry):
+    lock = locked(name)
+    try:
+        job = load(name)
+        total = len(job["steps"])
+        while job["done"] < total:
+            i, step = job["done"], job["steps"][job["done"]]
+            print(f"[{i + 1}/{total}] {step}", flush=True)
+            job["note"] = f"ধাপ {i + 1} শুরু হয়েছিল {time.strftime('%F %T')}"
+            save(name, job)
+            for attempt in range(retry + 1):
+                rc = subprocess.run(["sh", "-c", step], cwd=job["cwd"]).returncode
+                if rc in (0, -signal.SIGINT, 130) or attempt == retry:
+                    break
+                print(f"ব্যর্থ ({rc}), আবার চেষ্টা {attempt + 1}/{retry}", file=sys.stderr)
+                time.sleep(min(2 ** attempt, 30))
+            if rc:
+                job["note"] = f"ধাপ {i + 1} ব্যর্থ (কোড {rc})"
+                save(name, job)
+                print("sa-resume:", job["note"], file=sys.stderr)
+                return 1
+            job["done"], job["note"] = i + 1, ""
+            save(name, job)
+        print(name, "সম্পন্ন")
+        return 0
+    finally:
+        os.close(lock)
+
+
+def names():
+    return sorted(x[:-5] for x in os.listdir(home()) if x.endswith(".json"))
+
+
+def main():
+    p = argparse.ArgumentParser(prog="sa-resume", description="বন্ধ হলেও আগের ধাপ থেকে চালু হয় এমন কাজ")
+    p.add_argument("--version", action="version", version=VERSION)
+    sub = p.add_subparsers(dest="do", required=True)
+    a = sub.add_parser("new")
+    a.add_argument("name")
+    a.add_argument("file", help="প্রতি লাইনে একটি কমান্ড, বা -")
+    for x in ("run", "status", "reset", "rm"):
+        s = sub.add_parser(x)
+        s.add_argument("name")
+        if x == "run":
+            s.add_argument("--retry", type=int, default=0)
+    sub.add_parser("list")
+    sub.add_parser("all", help="সব অসমাপ্ত কাজ চালান")
+    n = p.parse_args()
+    try:
+        if n.do == "new":
+            new(n.name, n.file)
+        elif n.do == "run":
+            return run(n.name, max(n.retry, 0))
+        elif n.do == "status":
+            job = load(n.name)
+            for i, step in enumerate(job["steps"]):
+                print("✔" if i < job["done"] else "·", step)
+            print(job["note"])
+        elif n.do in ("reset", "rm"):
+            lock = locked(n.name)
+            job = load(n.name)
+            if n.do == "rm":
+                os.unlink(path_of(n.name))
+            else:
+                job.update(done=0, note="")
+                save(n.name, job)
+            os.close(lock)
+        else:
+            bad = 0
+            for name in names():
+                job = load(name)
+                if n.do == "list":
+                    print(name, f"{job['done']}/{len(job['steps'])}", job["note"])
+                elif job["done"] < len(job["steps"]):
+                    bad |= run(name, 0)
+            return bad
+    except KeyboardInterrupt:
+        return 130
+    except (ResumeError, OSError, ValueError, KeyError) as e:
+        print("sa-resume:", e, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

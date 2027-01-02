@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""sa-apk-audit: offline report on an APK's permissions, trackers, secrets and signer."""
+import argparse, hashlib, json, re, struct, sys, zipfile
+
+VERSION = "1.0.0"
+MAX_ENTRY, MAX_TOTAL = 100 << 20, 600 << 20
+# obfuscated APKs may blank attribute names; these resource ids identify them
+ATTR = {0x01010003: "name", 0x01010006: "permission", 0x0101000f: "debuggable", 0x01010010: "exported",
+        0x0101020c: "minSdkVersion", 0x0101021b: "versionCode", 0x0101021c: "versionName",
+        0x01010270: "targetSdkVersion", 0x01010280: "allowBackup", 0x010104ec: "usesCleartextTraffic"}
+DANGEROUS = {"READ_SMS", "RECEIVE_SMS", "SEND_SMS", "READ_CONTACTS", "WRITE_CONTACTS", "READ_CALL_LOG", "CALL_PHONE",
+             "RECORD_AUDIO", "CAMERA", "ACCESS_FINE_LOCATION", "ACCESS_BACKGROUND_LOCATION", "READ_PHONE_STATE",
+             "MANAGE_EXTERNAL_STORAGE", "READ_EXTERNAL_STORAGE", "SYSTEM_ALERT_WINDOW", "REQUEST_INSTALL_PACKAGES",
+             "BIND_ACCESSIBILITY_SERVICE", "QUERY_ALL_PACKAGES", "GET_ACCOUNTS", "PROCESS_OUTGOING_CALLS"}
+TRACKERS = {"Google Analytics/Firebase": b"Lcom/google/firebase/analytics/", "Google Ads": b"Lcom/google/android/gms/ads/",
+            "Facebook SDK": b"Lcom/facebook/appevents/", "AppsFlyer": b"Lcom/appsflyer/", "Adjust": b"Lcom/adjust/sdk/",
+            "Mixpanel": b"Lcom/mixpanel/", "Flurry": b"Lcom/flurry/", "AppLovin": b"Lcom/applovin/",
+            "Unity Ads": b"Lcom/unity3d/ads/", "Branch": b"Lio/branch/", "OneSignal": b"Lcom/onesignal/"}
+SECRETS = {"AWS access key": rb"\bAKIA[0-9A-Z]{16}\b", "Google API key": rb"AIza[0-9A-Za-z_-]{35}",
+           "GitHub token": rb"\bgh[pousr]_[A-Za-z0-9]{36,}", "Private key": rb"-----BEGIN (?:RSA |EC )?PRIVATE KEY-----\s+[A-Za-z0-9+/]{40,}",
+           "Secret API key": rb"\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}", "Telegram bot token": rb"\b\d{8,10}:AA[A-Za-z0-9_-]{33}"}
+URL = re.compile(rb"https?://([A-Za-z0-9][A-Za-z0-9.-]{1,200}\.[A-Za-z]{2,})")
+
+
+class ApkError(Exception):
+    pass
+
+
+def pool(chunk):
+    count, _, flags, start, _ = struct.unpack_from("<IIIII", chunk, 8)
+    hs = struct.unpack_from("<H", chunk, 2)[0]
+    out = []
+    for off in struct.unpack_from(f"<{count}I", chunk, hs):
+        i = start + off
+        if flags & 0x100:  # UTF-8
+            i += 2 if chunk[i] & 0x80 else 1
+            n = chunk[i]
+            if n & 0x80:
+                n, i = (n & 0x7F) << 8 | chunk[i + 1], i + 1
+            out.append(chunk[i + 1:i + 1 + n].decode("utf-8", "replace"))
+        else:
+            n = struct.unpack_from("<H", chunk, i)[0]
+            i += 2
+            if n & 0x8000:
+                n, i = (n & 0x7FFF) << 16 | struct.unpack_from("<H", chunk, i)[0], i + 2
+            out.append(chunk[i:i + n * 2].decode("utf-16-le", "replace"))
+    return out
+
+
+def elements(data):
+    """Yield (tag, attributes) from a binary AndroidManifest.xml."""
+    if data[:4] != b"\x03\x00\x08\x00":
+        raise ApkError("ম্যানিফেস্ট বাইনারি XML নয়")
+    pos, strings, ids = 8, [], []
+    while pos + 8 <= len(data):
+        kind, _, size = struct.unpack_from("<HHI", data, pos)
+        if size < 8 or pos + size > len(data):
+            raise ApkError("ম্যানিফেস্ট নষ্ট")
+        c = data[pos:pos + size]
+        if kind == 1:
+            strings = pool(c)
+        elif kind == 0x180:
+            ids = struct.unpack_from(f"<{(size - 8) // 4}I", c, 8)
+        elif kind == 0x102:
+            name, start, each, count = struct.unpack_from("<IHHH", c, 20)
+            attrs = {}
+            for i in range(count):
+                _, key, raw, _, _, vtype, value = struct.unpack_from("<IIIHBBI", c, 16 + start + i * each)
+                label = ATTR.get(ids[key]) if key < len(ids) else None
+                label = label or strings[key]
+                if vtype == 3:
+                    attrs[label] = strings[value]
+                elif vtype == 0x12:
+                    attrs[label] = value != 0
+                elif vtype in (0x10, 0x11):
+                    attrs[label] = value
+                else:
+                    attrs[label] = f"@{value:08x}" if raw == 0xFFFFFFFF else strings[raw]
+            yield strings[name], attrs
+        pos += size
+
+
+def sized(b, i=0):
+    n = struct.unpack_from("<I", b, i)[0]
+    if i + 4 + n > len(b):
+        raise ApkError("সাইনিং ব্লক নষ্ট")
+    return b[i + 4:i + 4 + n], i + 4 + n
+
+
+def signers(path):
+    """SHA-256 of signer certificates from the v2/v3 block. The signature itself is not verified."""
+    with open(path, "rb") as f:
+        size = f.seek(0, 2)
+        f.seek(max(0, size - 65557))
+        tail = f.read()
+        e = tail.rfind(b"PK\x05\x06")
+        if e < 0:
+            return []
+        cd = struct.unpack_from("<I", tail, e + 16)[0]
+        if cd < 32:
+            return []
+        f.seek(cd - 24)
+        footer = f.read(24)
+        n = struct.unpack_from("<Q", footer)[0]
+        if footer[8:] != b"APK Sig Block 42" or not 24 <= n <= min(cd - 8, 16 << 20):
+            return []
+        f.seek(cd - n)
+        block = f.read(n - 24)
+    found, i = set(), 0
+    try:
+        while i + 12 <= len(block):
+            length, ident = struct.unpack_from("<QI", block, i)
+            if ident in (0x7109871A, 0xF05368C0):
+                seq = sized(block[i + 12:i + 8 + length])[0]
+                j = 0
+                while j < len(seq):
+                    signer, j = sized(seq, j)
+                    signed = sized(signer)[0]
+                    certs = sized(signed, sized(signed)[1])[0]
+                    found.add(hashlib.sha256(sized(certs)[0]).hexdigest())
+            i += 8 + length
+    except struct.error:
+        raise ApkError("সাইনিং ব্লক নষ্ট")
+    return sorted(found)
+
+
+def component_open(tag, a, has_filter, target):
+    if "exported" in a:
+        return a["exported"] is True
+    return has_filter and target < 31
+
+
+def audit(path):
+    report = {"file": path, "package": "", "version": "", "versionCode": 0, "minSdk": 0, "targetSdk": 0,
+              "permissions": [], "flags": [], "exported": [], "trackers": [], "secrets": [], "domains": [],
+              "files": {}, "skipped": [], "signers": signers(path)}
+    with zipfile.ZipFile(path) as z:
+        infos = z.infolist()
+        names = [i.filename for i in infos]
+        if "AndroidManifest.xml" not in names:
+            raise ApkError("APK নয়: AndroidManifest.xml নেই")
+        if len(names) != len(set(names)):
+            report["flags"].append("একই নামের একাধিক ফাইল (সন্দেহজনক)")
+        total, trackers, domains, secrets = 0, set(), set(), {}
+        manifest = None
+        for info in infos:
+            if info.is_dir():
+                continue
+            total += info.file_size
+            if info.file_size > MAX_ENTRY or total > MAX_TOTAL:
+                report["skipped"].append(info.filename)
+                continue
+            data = z.read(info)
+            report["files"][info.filename] = hashlib.sha256(data).hexdigest()
+            if info.filename == "AndroidManifest.xml":
+                manifest = data
+            if info.filename.endswith(".dex"):
+                trackers |= {k for k, v in TRACKERS.items() if v in data}
+            domains |= {m.decode().lower() for m in URL.findall(data)}
+            for kind, rx in SECRETS.items():
+                for m in re.findall(rx, data):
+                    digest = hashlib.sha256(m).hexdigest()[:12]
+                    secrets[(kind, digest)] = {"type": kind, "file": info.filename, "id": digest,
+                                               "start": m[:6].decode(errors="replace")}
+    if manifest is None:
+        raise ApkError("ম্যানিফেস্ট অস্বাভাবিক বড়")
+    perms, comps, current = set(), [], None
+    for tag, a in elements(manifest):
+        if tag == "manifest":
+            report.update(package=a.get("package", ""), version=str(a.get("versionName", "")),
+                          versionCode=a.get("versionCode", 0))
+        elif tag == "uses-sdk":
+            report.update(minSdk=a.get("minSdkVersion", 0), targetSdk=a.get("targetSdkVersion", 0))
+        elif tag.startswith("uses-permission"):
+            perms.add(str(a.get("name", "")))
+        elif tag == "application":
+            for key, text in (("debuggable", "debuggable চালু"), ("usesCleartextTraffic", "এনক্রিপশনহীন HTTP অনুমোদিত")):
+                if a.get(key) is True:
+                    report["flags"].append(text)
+            if a.get("allowBackup", True) is True:
+                report["flags"].append("allowBackup বন্ধ করা নেই")
+        elif tag in ("activity", "activity-alias", "service", "receiver", "provider"):
+            current = [tag, a, False]
+            comps.append(current)
+        elif tag == "intent-filter" and current:
+            current[2] = True
+    target = report["targetSdk"] if isinstance(report["targetSdk"], int) else 0
+    report["exported"] = sorted(
+        f"{t} {a.get('name', '?')}" + ("" if a.get("permission") else " (অনুমতি ছাড়া)")
+        for t, a, filt in comps if component_open(t, a, filt, target))
+    report.update(permissions=sorted(perms), trackers=sorted(trackers), domains=sorted(domains),
+                  secrets=[secrets[k] for k in sorted(secrets)])
+    return report
+
+
+def show(r):
+    print(f"{r['package']} {r['version']} ({r['versionCode']})  SDK {r['minSdk']}→{r['targetSdk']}")
+    print("স্বাক্ষরকারী:", ", ".join(s[:16] for s in r["signers"]) or "v2/v3 ব্লক পাওয়া যায়নি")
+    risky = [p for p in r["permissions"] if p.rsplit(".", 1)[-1] in DANGEROUS]
+    for title, items in (("সংবেদনশীল অনুমতি", risky), ("অন্য অনুমতি", [p for p in r["permissions"] if p not in risky]),
+                         ("সতর্কতা", r["flags"]), ("বাইরে খোলা component", r["exported"]), ("ট্র্যাকার", r["trackers"]),
+                         ("সম্ভাব্য গোপন key", [f"{s['type']} {s['start']}… ({s['file']})" for s in r["secrets"]]),
+                         ("ডোমেইন", r["domains"]), ("পরীক্ষা করা হয়নি (বড়)", r["skipped"])):
+        if items:
+            print(f"\n{title} ({len(items)}):")
+            print("\n".join("  " + x for x in items[:30]) + ("\n  …" if len(items) > 30 else ""))
+    print("\nনোট: এটি স্থির (static) পরীক্ষা; রিপোর্ট পরিষ্কার মানেই অ্যাপ নিরাপদ নয়।")
+
+
+def main():
+    p = argparse.ArgumentParser(prog="sa-apk-audit", description="APK-র অনুমতি, ট্র্যাকার, গোপন key রিপোর্ট")
+    p.add_argument("--version", action="version", version=VERSION)
+    p.add_argument("apk")
+    p.add_argument("--json", action="store_true")
+    n = p.parse_args()
+    try:
+        r = audit(n.apk)
+    except (ApkError, OSError, zipfile.BadZipFile, struct.error, IndexError, RuntimeError, NotImplementedError) as e:
+        print("sa-apk-audit:", e, file=sys.stderr)
+        return 2
+    # printable() keeps text from a hostile APK from driving the terminal
+    if n.json:
+        print(json.dumps(r, ensure_ascii=True))
+    else:
+        for k, v in r.items():
+            if isinstance(v, str):
+                r[k] = printable(v)
+            elif isinstance(v, list) and k != "secrets":
+                r[k] = [printable(x) for x in v]
+        for s in r["secrets"]:
+            s.update({k: printable(v) for k, v in s.items()})
+        show(r)
+    return 0
+
+
+def printable(text):
+    return "".join(c if c.isprintable() else "?" for c in text)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

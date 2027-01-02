@@ -1730,5 +1730,185 @@
   "category": "01-recon-network",
   "source": "sa-100",
   "path": "suite/01-recon-network/sa-osint"
+ },
+ {
+  "name": "sa-mesh",
+  "category": "01-recon-network",
+  "source": "sa-100",
+  "path": "suite/01-recon-network/sa-mesh"
+ },
+ {
+  "name": "sa-netwatch",
+  "category": "01-recon-network",
+  "source": "sa-100",
+  "path": "suite/01-recon-network/sa-netwatch"
+ },
+ {
+  "name": "sa-pcap-bn",
+  "category": "01-recon-network",
+  "source": "sa-100",
+  "path": "suite/01-recon-network/sa-pcap-bn"
+ },
+ {
+  "name": "sa-agent-gate",
+  "category": "03-security-audit",
+  "source": "sa-100",
+  "path": "suite/03-security-audit/sa-agent-gate"
+ },
+ {
+  "name": "sa-apk-audit",
+  "category": "03-security-audit",
+  "source": "sa-100",
+  "path": "suite/03-security-audit/sa-apk-audit"
+ },
+ {
+  "name": "sa-apk-diff",
+  "category": "03-security-audit",
+  "source": "sa-100",
+  "path": "suite/03-security-audit/sa-apk-diff"
+ },
+ {
+  "name": "sa-cage",
+  "category": "03-security-audit",
+  "source": "sa-100",
+  "path": "suite/03-security-audit/sa-cage"
+ },
+ {
+  "name": "sa-canary",
+  "category": "03-security-audit",
+  "source": "sa-100",
+  "path": "suite/03-security-audit/sa-canary"
+ },
+ {
+  "name": "sa-evidence",
+  "category": "03-security-audit",
+  "source": "sa-100",
+  "path": "suite/03-security-audit/sa-evidence"
+ },
+ {
+  "name": "sa-firmware",
+  "category": "03-security-audit",
+  "source": "sa-100",
+  "path": "suite/03-security-audit/sa-firmware"
+ },
+ {
+  "name": "sa-guard",
+  "category": "03-security-audit",
+  "source": "sa-100",
+  "path": "suite/03-security-audit/sa-guard"
+ },
+ {
+  "name": "sa-model-scan",
+  "category": "03-security-audit",
+  "source": "sa-100",
+  "path": "suite/03-security-audit/sa-model-scan"
+ },
+ {
+  "name": "sa-pqc",
+  "category": "03-security-audit",
+  "source": "sa-100",
+  "path": "suite/03-security-audit/sa-pqc"
+ },
+ {
+  "name": "sa-pqlock",
+  "category": "03-security-audit",
+  "source": "sa-100",
+  "path": "suite/03-security-audit/sa-pqlock"
+ },
+ {
+  "name": "sa-shield",
+  "category": "03-security-audit",
+  "source": "sa-100",
+  "path": "suite/03-security-audit/sa-shield"
+ },
+ {
+  "name": "sa-vault",
+  "category": "03-security-audit",
+  "source": "sa-100",
+  "path": "suite/03-security-audit/sa-vault"
+ },
+ {
+  "name": "sa-undo",
+  "category": "06-files-archive",
+  "source": "sa-100",
+  "path": "suite/06-files-archive/sa-undo"
+ },
+ {
+  "name": "sa-auto",
+  "category": "09-system-process",
+  "source": "sa-100",
+  "path": "suite/09-system-process/sa-auto"
+ },
+ {
+  "name": "sa-blackbox",
+  "category": "09-system-process",
+  "source": "sa-100",
+  "path": "suite/09-system-process/sa-blackbox"
+ },
+ {
+  "name": "sa-budget",
+  "category": "09-system-process",
+  "source": "sa-100",
+  "path": "suite/09-system-process/sa-budget"
+ },
+ {
+  "name": "sa-resume",
+  "category": "09-system-process",
+  "source": "sa-100",
+  "path": "suite/09-system-process/sa-resume"
+ },
+ {
+  "name": "sa-codemap",
+  "category": "12-developer",
+  "source": "sa-100",
+  "path": "suite/12-developer/sa-codemap"
+ },
+ {
+  "name": "sa-dryrun",
+  "category": "12-developer",
+  "source": "sa-100",
+  "path": "suite/12-developer/sa-dryrun"
+ },
+ {
+  "name": "sa-localai",
+  "category": "12-developer",
+  "source": "sa-100",
+  "path": "suite/12-developer/sa-localai"
+ },
+ {
+  "name": "sa-recipe",
+  "category": "12-developer",
+  "source": "sa-100",
+  "path": "suite/12-developer/sa-recipe"
+ },
+ {
+  "name": "sa-shift",
+  "category": "12-developer",
+  "source": "sa-100",
+  "path": "suite/12-developer/sa-shift"
+ },
+ {
+  "name": "sa-verify",
+  "category": "13-package-env",
+  "source": "sa-100",
+  "path": "suite/13-package-env/sa-verify"
+ },
+ {
+  "name": "sa-doctor-bn",
+  "category": "14-docs-productivity",
+  "source": "sa-100",
+  "path": "suite/14-docs-productivity/sa-doctor-bn"
+ },
+ {
+  "name": "sa-lab",
+  "category": "14-docs-productivity",
+  "source": "sa-100",
+  "path": "suite/14-docs-productivity/sa-lab"
+ },
+ {
+  "name": "sa-selftest",
+  "category": "14-docs-productivity",
+  "source": "sa-100",
+  "path": "suite/14-docs-productivity/sa-selftest"
  }
 ]

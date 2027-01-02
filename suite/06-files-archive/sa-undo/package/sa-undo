@@ -1,0 +1,288 @@
+#!/usr/bin/env python3
+"""sa-undo: snapshot a folder before a risky command, and put it back with one command."""
+import argparse, hashlib, json, os, shutil, stat, subprocess, sys, tempfile, time
+
+VERSION = "1.0.0"
+
+
+class UndoError(Exception):
+    pass
+
+
+def safe(text):
+    return "".join(c if c.isprintable() else "?" for c in str(text))
+
+
+def store():
+    path = os.path.abspath(os.environ.get("SA_UNDO_HOME") or os.path.expanduser("~/.sa-undo"))
+    os.makedirs(os.path.join(path, "objects"), mode=0o700, exist_ok=True)
+    os.makedirs(os.path.join(path, "snaps"), mode=0o700, exist_ok=True)
+    return os.path.realpath(path)
+
+
+def inside(path, parent):
+    return path == parent or path.startswith(parent.rstrip(os.sep) + os.sep)
+
+
+def check_root(root, home):
+    if root == os.sep:
+        raise UndoError("পুরো সিস্টেম (/) স্ন্যাপশট করা যায় না")
+    if inside(root, home):
+        raise UndoError("sa-undo-র নিজের ফোল্ডার স্ন্যাপশট করা যায় না")
+    if not os.path.isdir(root) or os.path.islink(root):
+        raise UndoError("ফোল্ডার নেই: %s" % safe(root))
+
+
+def digest_to_store(path, home):
+    """Copy path into the object store while hashing, so the hash always matches the copy."""
+    h = hashlib.sha256()
+    fd, tmp = tempfile.mkstemp(dir=os.path.join(home, "objects"))
+    try:
+        with os.fdopen(fd, "wb") as out, open(path, "rb") as src:
+            for block in iter(lambda: src.read(1 << 20), b""):
+                h.update(block)
+                out.write(block)
+        os.replace(tmp, os.path.join(home, "objects", h.hexdigest()))
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    return h.hexdigest()
+
+
+def scan(root, home, keep, limit):
+    """Return {relative path: entry}. keep=True also saves file contents."""
+    entries, total = {}, 0
+
+    def fail(error):
+        raise UndoError("পড়া যায়নি: %s" % safe(error.filename))
+
+    for base, dirs, files in os.walk(root, onerror=fail):
+        dirs[:] = [d for d in dirs if not inside(os.path.join(base, d), home)]
+        for name in dirs + files:
+            path = os.path.join(base, name)
+            rel = os.path.relpath(path, root)
+            info = os.lstat(path)
+            mode = stat.S_IMODE(info.st_mode)
+            if stat.S_ISLNK(info.st_mode):
+                entries[rel] = {"t": "l", "to": os.readlink(path)}
+            elif stat.S_ISDIR(info.st_mode):
+                entries[rel] = {"t": "d", "m": mode}
+            elif stat.S_ISREG(info.st_mode):
+                total += info.st_size
+                if total > limit:
+                    raise UndoError("ফোল্ডার %d MB-এর বড়; --max-mb দিয়ে সীমা বাড়ান" % (limit >> 20))
+                try:
+                    if keep:
+                        sha = digest_to_store(path, home)
+                    else:
+                        h = hashlib.sha256()
+                        with open(path, "rb") as f:
+                            for block in iter(lambda: f.read(1 << 20), b""):
+                                h.update(block)
+                        sha = h.hexdigest()
+                except OSError as e:
+                    raise UndoError("পড়া যায়নি: %s (%s)" % (safe(path), e.strerror))
+                entries[rel] = {"t": "f", "m": mode, "h": sha}
+    return entries
+
+
+def save(root, note, limit):
+    home = store()
+    root = os.path.realpath(root)
+    check_root(root, home)
+    data = {"root": root, "note": note, "time": time.time(), "entries": scan(root, home, True, limit)}
+    ident = "%d" % time.time_ns()
+    data["id"] = ident
+    tmp = os.path.join(home, "snaps", ident + ".tmp")
+    with open(tmp, "w") as f:
+        json.dump(data, f)
+    os.replace(tmp, os.path.join(home, "snaps", ident + ".json"))
+    return data
+
+
+def snapshots():
+    folder = os.path.join(store(), "snaps")
+    out = []
+    for name in sorted(os.listdir(folder)):
+        if name.endswith(".json"):
+            with open(os.path.join(folder, name)) as f:
+                out.append(json.load(f))
+    return out
+
+
+def pick(ident):
+    found = snapshots()
+    if ident:
+        found = [s for s in found if s["id"] == ident]
+    if not found:
+        raise UndoError("কোনো স্ন্যাপশট পাওয়া যায়নি")
+    return found[-1]
+
+
+def compare(old, new):
+    added = sorted(k for k in new if k not in old)
+    removed = sorted(k for k in old if k not in new)
+    changed = sorted(k for k in old if k in new and old[k] != new[k])
+    return added, removed, changed
+
+
+def show(added, removed, changed):
+    for mark, names in (("+ নতুন", added), ("- মুছেছে", removed), ("~ বদলেছে", changed)):
+        for name in names[:50]:
+            print("%s  %s" % (mark, safe(name)))
+        if len(names) > 50:
+            print("%s  ... আরও %d টি" % (mark, len(names) - 50))
+    if not (added or removed or changed):
+        print("কোনো পরিবর্তন নেই")
+
+
+def clear(path):
+    if os.path.islink(path) or os.path.isfile(path):
+        os.unlink(path)
+    elif os.path.isdir(path):
+        os.rmdir(path)  # only empty folders: never deletes files we did not account for
+    elif os.path.lexists(path):
+        os.unlink(path)
+
+
+def restore(snap, remove_new, limit):
+    home, root, old = store(), snap["root"], snap["entries"]
+    if os.path.realpath(root) != root:
+        raise UndoError("মূল ফোল্ডারের পথে এখন symlink আছে; ফেরানো হলো না")
+    os.makedirs(root, exist_ok=True)
+    # Every stored object is verified before anything is touched.
+    for entry in old.values():
+        if entry["t"] == "f":
+            obj = os.path.join(home, "objects", entry["h"])
+            h = hashlib.sha256()
+            try:
+                with open(obj, "rb") as f:
+                    for block in iter(lambda: f.read(1 << 20), b""):
+                        h.update(block)
+            except OSError:
+                raise UndoError("স্ন্যাপশটের ডেটা হারিয়েছে; কিছু বদলানো হয়নি")
+            if h.hexdigest() != entry["h"]:
+                raise UndoError("স্ন্যাপশটের ডেটা নষ্ট; কিছু বদলানো হয়নি")
+    backup = save(root, "restore-এর আগের অবস্থা", limit)
+    now = backup["entries"]
+    added = [k for k in now if k not in old]
+    if remove_new:
+        for rel in sorted(added, key=len, reverse=True):
+            clear(os.path.join(root, rel))
+    # Remove things whose type changed (deepest first), then create in parent-first order.
+    for rel in sorted(now, key=len, reverse=True):
+        if rel in old and old[rel]["t"] != now[rel]["t"]:
+            path = os.path.join(root, rel)
+            if now[rel]["t"] == "d" and os.listdir(path):
+                shutil.rmtree(path)  # its contents are in the backup just taken
+            else:
+                clear(path)
+    for rel in sorted(old, key=lambda k: (k.count(os.sep), k)):
+        entry, path = old[rel], os.path.join(root, rel)
+        parent = os.path.dirname(path)
+        if os.path.realpath(parent) != parent:
+            raise UndoError("symlink-এর ভেতর দিয়ে লেখা হবে না: %s" % safe(rel))
+        if entry["t"] == "d":
+            os.makedirs(path, exist_ok=True)
+        elif entry["t"] == "l":
+            if not (os.path.islink(path) and os.readlink(path) == entry["to"]):
+                if os.path.lexists(path):
+                    clear(path)
+                os.symlink(entry["to"], path)
+        elif now.get(rel) != entry:
+            fd, tmp = tempfile.mkstemp(dir=parent)
+            os.close(fd)
+            shutil.copyfile(os.path.join(home, "objects", entry["h"]), tmp)
+            os.chmod(tmp, entry["m"])
+            os.replace(tmp, path)
+    for rel in sorted(old, key=len, reverse=True):  # folder modes last, so read-only ones can be filled
+        if old[rel]["t"] == "d":
+            os.chmod(os.path.join(root, rel), old[rel]["m"])
+    return backup, added
+
+
+def prune(count):
+    if count < 1:
+        raise UndoError("--keep কমপক্ষে ১ হতে হবে")
+    home, snaps = store(), snapshots()
+    for snap in snaps[:-count]:
+        os.unlink(os.path.join(home, "snaps", snap["id"] + ".json"))
+    used = {e["h"] for s in snaps[-count:] for e in s["entries"].values() if e["t"] == "f"}
+    for name in os.listdir(os.path.join(home, "objects")):
+        if name not in used:
+            os.unlink(os.path.join(home, "objects", name))
+    return max(0, len(snaps) - count)
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    command = []
+    if "--" in argv:
+        cut = argv.index("--")
+        argv, command = argv[:cut], argv[cut + 1:]
+    p = argparse.ArgumentParser(prog="sa-undo", description="ঝুঁকিপূর্ণ কাজের আগে স্ন্যাপশট, পরে ফেরত")
+    p.add_argument("--version", action="version", version=VERSION)
+    sub = p.add_subparsers(dest="action", required=True)
+    for name in ("run", "save"):
+        s = sub.add_parser(name)
+        s.add_argument("path", nargs="?", default=".")
+        s.add_argument("-m", "--note", default="")
+        s.add_argument("--max-mb", type=int, default=500)
+    sub.add_parser("list")
+    sub.add_parser("diff").add_argument("id", nargs="?")
+    r = sub.add_parser("restore")
+    r.add_argument("id", nargs="?")
+    r.add_argument("--yes", action="store_true")
+    r.add_argument("--remove-new", action="store_true", help="স্ন্যাপশটের পরে তৈরি ফাইলও মুছবে")
+    r.add_argument("--max-mb", type=int, default=500)
+    sub.add_parser("prune").add_argument("--keep", type=int, required=True)
+    a = p.parse_args(argv)
+    try:
+        if a.action == "run":
+            if not command:
+                raise UndoError("ব্যবহার: sa-undo run [ফোল্ডার] -- কমান্ড")
+            snap = save(a.path, a.note or " ".join(command), a.max_mb << 20)
+            print("স্ন্যাপশট নেওয়া হলো: %s" % snap["id"], file=sys.stderr)
+            try:
+                code = subprocess.run(command).returncode
+            except FileNotFoundError:
+                print("কমান্ড নেই: %s" % safe(command[0]), file=sys.stderr)
+                return 127
+            except KeyboardInterrupt:
+                code = 130
+            print("ফেরাতে: sa-undo restore %s" % snap["id"], file=sys.stderr)
+            return code if code >= 0 else 128 - code
+        if a.action == "save":
+            print(save(a.path, a.note, a.max_mb << 20)["id"])
+        elif a.action == "list":
+            for s in snapshots():
+                print("%s  %s  %s  %s" % (s["id"], time.strftime("%Y-%m-%d %H:%M", time.localtime(s["time"])),
+                                         safe(s["root"]), safe(s["note"])))
+        elif a.action == "diff":
+            s = pick(a.id)
+            now = scan(s["root"], store(), False, 1 << 62) if os.path.isdir(s["root"]) else {}
+            show(*compare(s["entries"], now))
+        elif a.action == "restore":
+            s = pick(a.id)
+            now = scan(s["root"], store(), False, 1 << 62) if os.path.isdir(s["root"]) else {}
+            print("ফোল্ডার: %s" % safe(s["root"]))
+            show(*compare(s["entries"], now))
+            if not a.yes:
+                print("\nকিছু বদলানো হয়নি। সত্যিই ফেরাতে --yes যোগ করুন।")
+                return 0
+            backup, added = restore(s, a.remove_new, a.max_mb << 20)
+            if added and not a.remove_new:
+                print("নতুন ফাইলগুলো রাখা হয়েছে (মুছতে --remove-new)")
+            print("ফেরানো হলো। আগের অবস্থায় যেতে: sa-undo restore %s --yes --remove-new" % backup["id"])
+        else:
+            print("%d টি পুরোনো স্ন্যাপশট মোছা হলো" % prune(a.keep))
+    except (UndoError, OSError) as e:
+        print("sa-undo: %s" % safe(e), file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    import signal
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

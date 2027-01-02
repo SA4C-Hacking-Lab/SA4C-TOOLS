@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""sa-localai: pick and run an offline GGUF model that fits this phone's RAM."""
+import argparse, glob, hashlib, os, shutil, struct, sys, tempfile, urllib.request
+
+VERSION = "1.0.0"
+SIZES = {0: "B", 1: "b", 2: "H", 3: "h", 4: "I", 5: "i", 6: "f", 7: "?", 10: "Q", 11: "q", 12: "d"}
+OVERHEAD = 300 << 20
+
+
+class AIError(Exception):
+    pass
+
+
+def read(f, n):
+    if not 0 <= n <= 1 << 24:
+        raise AIError("GGUF ফাইল নষ্ট")
+    data = f.read(n)
+    if len(data) != n:
+        raise AIError("GGUF ফাইল অসম্পূর্ণ")
+    return data
+
+
+def num(f, code):
+    return struct.unpack("<" + code, read(f, struct.calcsize(code)))[0]
+
+
+def value(f, kind, depth=0):
+    if kind in SIZES:
+        return num(f, SIZES[kind])
+    if kind == 8:
+        return read(f, num(f, "Q")).decode(errors="replace")
+    if kind == 9 and depth < 3:
+        inner, count = num(f, "I"), num(f, "Q")
+        if count > 5_000_000:
+            raise AIError("GGUF ফাইল নষ্ট")
+        if inner in SIZES:
+            f.seek(count * struct.calcsize(SIZES[inner]), 1)
+        else:
+            for _ in range(count):
+                value(f, inner, depth + 1)
+        return None
+    raise AIError("অচেনা GGUF তথ্য")
+
+
+def header(path):
+    with open(path, "rb") as f:
+        if f.read(4) != b"GGUF":
+            raise AIError("GGUF ফাইল নয়: " + path)
+        if num(f, "I") < 2:
+            raise AIError("পুরোনো GGUF ভার্সন")
+        num(f, "Q")
+        meta = {}
+        for _ in range(min(num(f, "Q"), 10000)):
+            key = value(f, 8)
+            meta[key] = value(f, num(f, "I"))
+    return meta
+
+
+def need(path, ctx):
+    """Rough RAM need in bytes: weights + KV cache + runtime overhead."""
+    m = header(path)
+    arch = m.get("general.architecture", "?")
+    def get(k):
+        v = m.get(f"{arch}.{k}")
+        return v if isinstance(v, int) else 0
+    heads = get("attention.head_count")
+    kv_ratio = (get("attention.head_count_kv") or heads) / heads if heads else 1
+    trained = get("context_length")
+    if trained:
+        ctx = min(ctx, trained)
+    cache = int(get("block_count") * ctx * get("embedding_length") * kv_ratio * 4)
+    return os.path.getsize(path) + cache + OVERHEAD, ctx, str(m.get("general.name") or os.path.basename(path))
+
+
+def memory():
+    with open(os.environ.get("SA_LOCALAI_MEMINFO", "/proc/meminfo")) as f:
+        info = dict(line.split(":", 1) for line in f)
+    return int(info["MemTotal"].split()[0]) << 10, int(info["MemAvailable"].split()[0]) << 10
+
+
+def folder():
+    d = os.environ.get("SA_LOCALAI_MODELS") or os.path.expanduser("~/models")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def models(ctx):
+    out = []
+    for path in sorted(glob.glob(os.path.join(glob.escape(folder()), "*.gguf"))):
+        try:
+            out.append((*need(path, ctx), path))
+        except (AIError, OSError) as e:
+            print("বাদ:", os.path.basename(path), e, file=sys.stderr)
+    return out
+
+
+def advice(total):
+    gb = total / (1 << 30)
+    if gb < 3.5:
+        return "প্রায় ১B প্যারামিটার পর্যন্ত, Q4"
+    if gb < 5.5:
+        return "১–২B, Q4"
+    if gb < 7.5:
+        return "৩B পর্যন্ত, Q4"
+    if gb < 11:
+        return "৩–৪B, Q4"
+    return "৭–৮B, Q4"
+
+
+def get(url, sha256):
+    if not url.startswith("https://") or len(sha256) != 64:
+        raise AIError("https লিংক ও ৬৪ অক্ষরের SHA-256 দিন")
+    name = os.path.basename(url.split("?")[0])
+    if not name.endswith(".gguf") or name.startswith("."):
+        raise AIError("লিংকটি .gguf ফাইলের নয়")
+    target = os.path.join(folder(), name)
+    if os.path.exists(target):
+        raise AIError("আগে থেকেই আছে: " + target)
+    fd, tmp = tempfile.mkstemp(dir=folder(), suffix=".part")
+    try:
+        h = hashlib.sha256()
+        with os.fdopen(fd, "wb") as out, urllib.request.urlopen(url, timeout=60) as r:
+            for part in iter(lambda: r.read(1 << 20), b""):
+                out.write(part)
+                h.update(part)
+        if h.hexdigest() != sha256.lower():
+            raise AIError("SHA-256 মেলেনি, ফাইল ফেলে দেওয়া হলো")
+        os.replace(tmp, target)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    print("নামানো ও যাচাই হলো:", target)
+
+
+def main():
+    argv = sys.argv[1:]
+    cut = argv.index("--") if "--" in argv else len(argv)
+    p = argparse.ArgumentParser(prog="sa-localai", description="RAM অনুযায়ী অফলাইন AI মডেল")
+    p.add_argument("--version", action="version", version=VERSION)
+    sub = p.add_subparsers(dest="do", required=True)
+    for x in ("list", "run"):
+        s = sub.add_parser(x)
+        s.add_argument("--ctx", type=int, default=2048)
+        if x == "run":
+            s.add_argument("model", nargs="?")
+            s.add_argument("--force", action="store_true")
+    g = sub.add_parser("get")
+    g.add_argument("url")
+    g.add_argument("--sha256", required=True)
+    n = p.parse_args(argv[:cut])
+    try:
+        if n.do == "get":
+            get(n.url, n.sha256)
+            return 0
+        if n.ctx < 64:
+            raise AIError("--ctx অন্তত ৬৪")
+        total, free = memory()
+        if n.do == "list":
+            print(f"RAM: মোট {total / 2**30:.1f} GB, খালি {free / 2**30:.1f} GB")
+            print("এই ফোনে সাধারণত চলে:", advice(total))
+            found = models(n.ctx)
+            for size, ctx, name, path in found:
+                print("✔" if size <= free else "✘", f"{name}  ~{size / 2**30:.1f} GB  (ctx {ctx})\n    {path}")
+            if not found:
+                print("কোনো .gguf নেই:", folder())
+            return 0
+        if n.model:
+            size, ctx, name = need(n.model, n.ctx)
+            path = n.model
+        else:
+            fits = [m for m in models(n.ctx) if m[0] <= free]
+            if not fits:
+                raise AIError("খালি RAM-এ ধরে এমন মডেল নেই (sa-localai list)")
+            size, ctx, name, path = max(fits)  # the largest that fits
+        if size > free and not n.force:
+            raise AIError(f"~{size / 2**30:.1f} GB লাগবে, খালি {free / 2**30:.1f} GB। --ctx কমান বা --force")
+        tool = shutil.which("llama-cli")
+        if not tool:
+            raise AIError("sa install llama-cpp")
+        print("চালু হচ্ছে:", name, file=sys.stderr, flush=True)
+        os.execv(tool, [tool, "-m", path, "-c", str(ctx), *argv[cut + 1:]])
+    except KeyboardInterrupt:
+        return 130
+    except (AIError, OSError, ValueError, KeyError, struct.error) as e:
+        print("sa-localai:", e, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

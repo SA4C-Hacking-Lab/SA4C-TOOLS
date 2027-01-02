@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""sa-codemap: offline map of how files in a codebase depend on each other."""
+import argparse, ast, collections, json, os, re, sys, warnings
+
+VERSION = "1.0.0"
+SKIP = {".git", "node_modules", "build", "dist", "__pycache__", ".gradle", "venv", ".venv", "target"}
+JVM, JS, C = (".kt", ".java"), (".js", ".jsx", ".ts", ".tsx"), (".c", ".h", ".cpp", ".hpp", ".cc")
+DECL = re.compile(r"^[ \t]*(?:[\w@]+\s+)*?(?:class|interface|object|fun|record|enum|typealias)\s+(?:<[^>]*>\s*)?(?:[\w.]+\.)?([A-Za-z_]\w*)", re.M)
+JSDECL = re.compile(r"^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?(?:function\*?|class|const|let|interface|type)\s+([A-Za-z_$][\w$]*)", re.M)
+CDECL = re.compile(r"^[A-Za-z_][\w \t*]*?\b([A-Za-z_]\w*)\s*\([^;{]*\)\s*\{", re.M)
+JSIMPORT = re.compile(r"""(?:\bfrom\s+|\brequire\(\s*|\bimport\(\s*|^\s*import\s+)['"](\.[^'"]*)['"]""", re.M)
+
+
+def sources(root):
+    for base, dirs, names in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP)
+        for name in sorted(names):
+            path = os.path.join(base, name)
+            rel = os.path.relpath(path, root)
+            if os.path.islink(path):
+                continue
+            try:
+                if os.path.getsize(path) > 2 << 20:
+                    continue
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    if name.endswith((".py", *JVM, *JS, *C)):
+                        yield rel, f.read()
+                    elif "." not in name and "python" in f.readline(100):
+                        f.seek(0)
+                        yield rel, f.read()
+            except OSError:
+                pass
+
+
+def python_info(rel, text):
+    """Definitions and imported module names."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError):
+        return [], [], False
+    defs, imports = [], []
+    parts = rel.split(os.sep)[:-1]
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            defs.append((node.name, node.lineno))
+        elif isinstance(node, ast.Import):
+            imports += [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            base = parts[:len(parts) - node.level + 1] if node.level else []
+            module = ".".join(base + ([node.module] if node.module else []))
+            imports += [module] + [f"{module}.{a.name}" for a in node.names]
+    return defs, imports, True
+
+
+def build(root):
+    files, unparsed = {}, []
+    for rel, text in sources(root):
+        info = {"defs": [], "uses": set(), "imports": [], "package": ""}
+        if rel.endswith(JVM + JS + C):
+            rx = DECL if rel.endswith(JVM) else JSDECL if rel.endswith(JS) else CDECL
+            info["defs"] = [(m[1], text.count("\n", 0, m.start(1)) + 1) for m in rx.finditer(text)]
+            if rel.endswith(JVM):
+                m = re.search(r"^\s*package\s+([\w.]+)", text, re.M)
+                info["package"] = m[1] if m else ""
+                info["imports"] = re.findall(r"^\s*import\s+(?:static\s+)?([\w.]+(?:\.\*)?)", text, re.M)
+            elif rel.endswith(JS):
+                info["imports"] = JSIMPORT.findall(text)
+            else:
+                info["imports"] = re.findall(r'^\s*#\s*include\s+"([^"]+)"', text, re.M)
+        else:
+            info["defs"], info["imports"], ok = python_info(rel, text)
+            if not ok:
+                unparsed.append(rel)
+        info["uses"] = set(re.findall(r"[A-Za-z_]\w*", text))
+        files[rel] = info
+    return files, link(files), unparsed
+
+
+def link(files):
+    modules, symbols, packages = collections.defaultdict(set), collections.defaultdict(set), collections.defaultdict(set)
+    for rel, info in files.items():
+        if rel.endswith(".py"):
+            dotted = rel[:-3].replace(os.sep, ".").removesuffix(".__init__").split(".")
+            for i in range(len(dotted)):
+                modules[".".join(dotted[i:])].add(rel)
+        elif rel.endswith(JVM):
+            packages[info["package"]].add(rel)
+            for name, _ in info["defs"]:
+                symbols[f"{info['package']}.{name}"].add(rel)
+    edges = {}
+    for rel, info in files.items():
+        out = set()
+        here = os.path.dirname(rel)
+        for name in info["imports"]:
+            if rel.endswith(JVM):
+                if name.endswith(".*"):
+                    out |= {f for f in packages.get(name[:-2], ()) if any(d in info["uses"] for d, _ in files[f]["defs"])}
+                else:
+                    out |= symbols.get(name, set()) or symbols.get(name.rsplit(".", 1)[0], set())
+            elif rel.endswith(JS):
+                base = os.path.normpath(os.path.join(here, name))
+                for c in [base] + [base + e for e in JS] + [os.path.join(base, "index" + e) for e in JS]:
+                    if c in files:
+                        out.add(c)
+                        break
+            elif rel.endswith(C):
+                c = os.path.normpath(os.path.join(here, name))
+                out |= {c} if c in files else {f for f in files if f == name or f.endswith(os.sep + name)}
+            else:
+                found = modules.get(name, set())
+                near = {f for f in found if os.path.dirname(f) == here}
+                out |= near or found
+        if rel.endswith(JVM):  # the same package needs no import
+            for other in packages[info["package"]]:
+                if any(d in info["uses"] for d, _ in files[other]["defs"] if d[:1].isupper()):
+                    out.add(other)
+        edges[rel] = out - {rel}
+    return edges
+
+
+def reverse(edges):
+    back = collections.defaultdict(set)
+    for a, targets in edges.items():
+        for b in targets:
+            back[b].add(a)
+    return back
+
+
+def impact(edges, start):
+    back, seen, queue = reverse(edges), {}, collections.deque([(start, 0)])
+    while queue:
+        node, depth = queue.popleft()
+        for other in sorted(back[node]):
+            if other != start and other not in seen:
+                seen[other] = depth + 1
+                queue.append((other, depth + 1))
+    return seen
+
+
+def pick(files, name):
+    found = [f for f in files if f == os.path.normpath(name)] or [f for f in files if f.endswith(os.sep + name) or os.path.basename(f) == name]
+    if len(found) != 1:
+        raise ValueError("ফাইল পাওয়া যায়নি" if not found else "একাধিক মিল: " + ", ".join(found))
+    return found[0]
+
+
+def main():
+    p = argparse.ArgumentParser(prog="sa-codemap", description="কোডবেসের সম্পর্ক-মানচিত্র")
+    p.add_argument("--version", action="version", version=VERSION)
+    p.add_argument("-C", dest="root", default=".", help="প্রজেক্ট ফোল্ডার")
+    sub = p.add_subparsers(dest="do", required=True)
+    sub.add_parser("summary")
+    for x in ("deps", "impact", "find"):
+        sub.add_parser(x).add_argument("name")
+    sub.add_parser("graph").add_argument("--json", action="store_true")
+    n = p.parse_args()
+    try:
+        if not os.path.isdir(n.root):
+            raise ValueError("ফোল্ডার নেই: " + n.root)
+        files, edges, unparsed = build(n.root)
+        if not files:
+            raise ValueError("সমর্থিত কোনো সোর্স ফাইল নেই")
+        if n.do == "summary":
+            back = reverse(edges)
+            print(f"ফাইল: {len(files)}, সংজ্ঞা: {sum(len(i['defs']) for i in files.values())}, সম্পর্ক: {sum(map(len, edges.values()))}")
+            print("\nসবচেয়ে বেশি যেগুলোর ওপর নির্ভরতা:")
+            for f in sorted(back, key=lambda x: (-len(back[x]), x))[:10]:
+                print(f"  {len(back[f])}  {f}")
+            alone = [f for f in files if not edges[f] and not back.get(f)]
+            print(f"\nবিচ্ছিন্ন ফাইল ({len(alone)}):")
+            for f in alone[:10]:
+                print("  " + f)
+            if unparsed:
+                print("পড়া যায়নি:", ", ".join(unparsed[:10]))
+        elif n.do == "deps":
+            f = pick(files, n.name)
+            print("এটা ব্যবহার করে:", *sorted(edges[f]) or ["(কিছু না)"], sep="\n  ")
+            print("একে ব্যবহার করে:", *sorted(reverse(edges)[f]) or ["(কেউ না)"], sep="\n  ")
+        elif n.do == "impact":
+            f = pick(files, n.name)
+            found = impact(edges, f)
+            print(f"{f} বদলালে প্রভাব পড়তে পারে {len(found)}টি ফাইলে:")
+            for other, depth in sorted(found.items(), key=lambda x: (x[1], x[0])):
+                print(f"  ধাপ {depth}: {other}")
+        elif n.do == "find":
+            defined = [(f, line) for f, i in files.items() for name, line in i["defs"] if name == n.name]
+            print("সংজ্ঞা:", *[f"{f}:{line}" for f, line in defined] or ["(পাওয়া যায়নি)"], sep="\n  ")
+            used = [f for f, i in files.items() if n.name in i["uses"] and f not in {d[0] for d in defined}]
+            print("নাম আছে:", *used or ["(কোথাও না)"], sep="\n  ")
+        elif n.json:
+            print(json.dumps({f: sorted(e) for f, e in edges.items()}, ensure_ascii=False))
+        else:
+            ids = {f: f"n{i}" for i, f in enumerate(files)}
+            print("graph LR")
+            for f, i in ids.items():
+                label = f.replace('"', "'")
+                print(f'  {i}["{label}"]')
+            for a, targets in edges.items():
+                for b in sorted(targets):
+                    print(f"  {ids[a]} --> {ids[b]}")
+    except (OSError, ValueError) as e:
+        print("sa-codemap:", e, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

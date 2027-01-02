@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""sa-apk-diff: what is new between two versions of an APK."""
+import argparse, json, os, shutil, subprocess, sys
+
+VERSION = "1.0.0"
+
+
+def audit(path):
+    tool = os.environ.get("SA_APK_AUDIT") or shutil.which("sa-apk-audit")
+    if not tool:
+        raise RuntimeError("sa-apk-audit দরকার")
+    cmd = ([sys.executable, tool] if os.environ.get("SA_APK_AUDIT") else [tool]) + ["--json", "--", path]
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+    if p.returncode:
+        raise RuntimeError(p.stderr.strip() or "বিশ্লেষণ ব্যর্থ")
+    return json.loads(p.stdout)
+
+
+def clean(text):
+    return "".join(c if c.isprintable() else "?" for c in str(text))
+
+
+def compare(a, b):
+    """Return (warnings, sections)."""
+    warn = []
+    if a["package"] != b["package"]:
+        warn.append(f"প্যাকেজের নাম আলাদা: {a['package']} → {b['package']}")
+    if not a["signers"] or not b["signers"]:
+        warn.append("স্বাক্ষরকারী তুলনা করা যায়নি (v2/v3 ব্লক নেই)")
+    elif a["signers"] != b["signers"]:
+        warn.append("স্বাক্ষরকারী বদলে গেছে! উৎস যাচাই না করে ইনস্টল করবেন না")
+    if b["versionCode"] < a["versionCode"]:
+        warn.append("নতুন ফাইলের versionCode পুরোনোটার চেয়ে কম")
+    if a["skipped"] or b["skipped"]:
+        warn.append("কিছু বড় ফাইল তুলনার বাইরে")
+    sections = {}
+    for key, title in (("permissions", "অনুমতি"), ("flags", "সতর্কতা"), ("exported", "খোলা component"),
+                       ("trackers", "ট্র্যাকার"), ("domains", "ডোমেইন")):
+        sections["নতুন " + title] = sorted(set(b[key]) - set(a[key]))
+        sections["বাদ যাওয়া " + title] = sorted(set(a[key]) - set(b[key]))
+    old = {s["id"] for s in a["secrets"]}
+    sections["নতুন সম্ভাব্য গোপন key"] = [f"{s['type']} ({s['file']})" for s in b["secrets"] if s["id"] not in old]
+    x, y = a["files"], b["files"]
+    sections["নতুন ফাইল"] = sorted(set(y) - set(x))
+    sections["বাদ যাওয়া ফাইল"] = sorted(set(x) - set(y))
+    sections["বদলানো ফাইল"] = sorted(k for k in set(x) & set(y) if x[k] != y[k])
+    return warn, {k: v for k, v in sections.items() if v}
+
+
+def main():
+    p = argparse.ArgumentParser(prog="sa-apk-diff", description="দুই ভার্সনের APK-তে কী বদলাল")
+    p.add_argument("--version", action="version", version=VERSION)
+    p.add_argument("old")
+    p.add_argument("new")
+    p.add_argument("--all", action="store_true", help="লম্বা তালিকা পুরো দেখান")
+    n = p.parse_args()
+    try:
+        a, b = audit(n.old), audit(n.new)
+        warn, sections = compare(a, b)
+    except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as e:
+        print("sa-apk-diff:", e, file=sys.stderr)
+        return 2
+    print(clean(f"{a['version']} ({a['versionCode']}) → {b['version']} ({b['versionCode']})"))
+    for w in warn:
+        print("!!", clean(w))
+    for title, items in sections.items():
+        shown = items if n.all else items[:15]
+        print(f"\n{title} ({len(items)}):")
+        for x in shown:
+            print("  " + clean(x))
+        if len(shown) < len(items):
+            print("  … (--all)")
+    if not sections:
+        print("কোনো পার্থক্য পাওয়া যায়নি")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

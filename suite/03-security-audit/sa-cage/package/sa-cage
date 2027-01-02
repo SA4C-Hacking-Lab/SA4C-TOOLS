@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""sa-cage: run a command with limited file and network access (Landlock + seccomp, no root)."""
+import argparse, ctypes, errno, os, platform, struct, sys
+
+VERSION = "1.0.0"
+CREATE_RULESET, ADD_RULE, RESTRICT = 444, 445, 446
+EXECUTE, WRITE_FILE, READ_FILE, READ_DIR, TRUNCATE = 1, 2, 4, 8, 1 << 14
+FILE_BITS = EXECUTE | WRITE_FILE | READ_FILE | TRUNCATE
+READ = EXECUTE | READ_FILE | READ_DIR
+# machine: (audit arch, socket(), io_uring_setup())
+ARCH = {"x86_64": (0xC000003E, 41, 425), "aarch64": (0xC00000B7, 198, 425), "arm": (0x40000028, 281, 425)}
+
+
+class CageError(Exception):
+    pass
+
+
+libc = ctypes.CDLL(None, use_errno=True)
+
+
+def call(*args):
+    r = libc.syscall(*[ctypes.c_long(a) if isinstance(a, int) else a for a in args])
+    if r < 0:
+        raise CageError(os.strerror(ctypes.get_errno()))
+    return r
+
+
+def machine():
+    m = platform.machine()
+    if struct.calcsize("P") == 4:
+        return "arm" if m.startswith(("arm", "aarch64")) else m
+    return "aarch64" if m == "arm64" else m
+
+
+def landlock_abi():
+    """Probe in a child: Android's own seccomp may kill the process on unknown syscalls."""
+    pid = os.fork()
+    if not pid:
+        try:
+            os._exit(min(call(CREATE_RULESET, None, 0, 1), 100))
+        except BaseException:
+            os._exit(0)
+    status = os.waitpid(pid, 0)[1]
+    return os.WEXITSTATUS(status) if os.WIFEXITED(status) else 0
+
+
+def limit_files(abi, ro, rw):
+    handled = (1 << 13) - 1
+    if abi >= 2:
+        handled |= 1 << 13
+    if abi >= 3:
+        handled |= TRUNCATE
+    attr = ctypes.c_uint64(handled)
+    ruleset = call(CREATE_RULESET, ctypes.byref(attr), 8, 0)
+    for paths, access in ((ro, READ), (rw, handled)):
+        for path, required in paths:
+            try:
+                fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
+            except OSError as e:
+                if required:
+                    raise CageError(f"{path}: {e.strerror}")
+                continue
+            allowed = access & handled
+            if not os.path.isdir(path):
+                allowed &= FILE_BITS
+            rule = ctypes.create_string_buffer(struct.pack("=Qi", allowed, fd))
+            call(ADD_RULE, ruleset, 1, rule, 0)
+            os.close(fd)
+    call(RESTRICT, ruleset, 0)
+    os.close(ruleset)
+
+
+def block_network():
+    m = machine()
+    if m not in ARCH:
+        raise CageError("এই CPU-তে নেটওয়ার্ক আটকানো সমর্থিত নয়: " + m)
+    audit, sock, uring = ARCH[m]
+    LD, JEQ, JGE, RET = 0x20, 0x15, 0x35, 0x06
+    ALLOW, DENY, KILL = 0x7FFF0000, 0x00050000 | errno.EPERM, 0x80000000
+    prog = [(LD, 0, 0, 4), (JEQ, 1, 0, audit), (RET, 0, 0, KILL), (LD, 0, 0, 0)]
+    if m == "x86_64":
+        prog += [(JGE, 0, 1, 0x40000000), (RET, 0, 0, DENY)]  # x32 calls would dodge the checks
+    prog += [(JEQ, 0, 1, uring), (RET, 0, 0, DENY),
+             (JEQ, 0, 3, sock), (LD, 0, 0, 16), (JEQ, 1, 0, 1), (RET, 0, 0, DENY),  # only AF_UNIX
+             (RET, 0, 0, ALLOW)]
+    code = ctypes.create_string_buffer(b"".join(struct.pack("=HBBI", *i) for i in prog))
+
+    class Program(ctypes.Structure):
+        _fields_ = [("len", ctypes.c_ushort), ("filter", ctypes.c_void_p)]
+
+    fprog = Program(len(prog), ctypes.addressof(code))
+    if libc.prctl(22, ctypes.c_ulong(2), ctypes.byref(fprog), ctypes.c_ulong(0), ctypes.c_ulong(0)):
+        raise CageError("seccomp চালু হলো না: " + os.strerror(ctypes.get_errno()))
+
+
+def defaults():
+    prefix = os.environ.get("PREFIX")
+    system = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/proc", "/system", "/apex",
+              "/vendor", "/linkerconfig", "/dev/urandom", "/dev/zero", sys.prefix] + ([prefix] if prefix else [])
+    return [(p, False) for p in system], [("/dev/null", False)]
+
+
+def main():
+    p = argparse.ArgumentParser(prog="sa-cage", description="কমান্ডকে সীমিত ফাইল/নেটওয়ার্ক অনুমতিতে চালানো")
+    p.add_argument("--version", action="version", version=VERSION)
+    p.add_argument("--ro", action="append", default=[], metavar="PATH", help="শুধু পড়া ও চালানো")
+    p.add_argument("--rw", action="append", default=[], metavar="PATH", help="পড়া ও লেখা")
+    p.add_argument("--net", action="store_true", help="নেটওয়ার্ক চালু রাখুন")
+    p.add_argument("--no-fs-limit", action="store_true", help="ফাইল সীমা ছাড়াই চালান")
+    p.add_argument("--status", action="store_true", help="এই ফোনে কী কাজ করে")
+    p.add_argument("cmd", nargs=argparse.REMAINDER)
+    n = p.parse_args()
+    try:
+        abi = landlock_abi()
+        if n.status:
+            print("ফাইল সীমা (Landlock):", f"আছে, ABI {abi}" if abi else "এই কার্নেলে নেই")
+            print("নেটওয়ার্ক সীমা (seccomp):", "সমর্থিত CPU" if machine() in ARCH else "সমর্থিত নয়")
+            return 0
+        cmd = n.cmd[1:] if n.cmd[:1] == ["--"] else n.cmd
+        if not cmd:
+            raise CageError("ব্যবহার: sa-cage [--rw PATH] -- কমান্ড")
+        if not abi and not n.no_fs_limit:
+            raise CageError("এই ফোনে ফাইল সীমা দেওয়া যায় না, তাই চালানো হলো না। "
+                            "শুধু নেটওয়ার্ক আটকে চালাতে --no-fs-limit দিন")
+        if libc.prctl(38, ctypes.c_ulong(1), ctypes.c_ulong(0), ctypes.c_ulong(0), ctypes.c_ulong(0)):
+            raise CageError("no_new_privs সেট হলো না")
+        os.closerange(3, 65536)
+        if not n.no_fs_limit:
+            ro, rw = defaults()
+            limit_files(abi, ro + [(x, True) for x in n.ro], rw + [(x, True) for x in n.rw])
+            if abi < 3:
+                print("sa-cage: সতর্কতা — পুরোনো কার্নেল, ফাইল খালি করা (truncate) আটকানো যায় না", file=sys.stderr)
+        if not n.net:
+            block_network()
+        os.execvp(cmd[0], cmd)
+    except (CageError, OSError) as e:
+        print("sa-cage:", e, file=sys.stderr)
+        return 126
+
+
+if __name__ == "__main__":
+    sys.exit(main())

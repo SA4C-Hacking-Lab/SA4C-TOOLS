@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""sa-canary: plant decoy files and raise an alert when something touches them."""
+import argparse, ctypes, hashlib, json, os, select, struct, subprocess, sys, tempfile, time
+
+VERSION = "1.0.0"
+EVENTS = {0x1: "পড়া হয়েছে", 0x2: "বদলানো হয়েছে", 0x4: "অনুমতি/তথ্য বদলেছে", 0x20: "খোলা হয়েছে",
+          0x400: "মুছে ফেলা হয়েছে", 0x800: "সরানো/নাম বদলানো হয়েছে"}
+IGNORED = 0x8000
+
+
+class CanaryError(Exception):
+    pass
+
+
+def home():
+    d = os.environ.get("SA_CANARY_HOME") or os.path.expanduser("~/.sa-canary")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    return d
+
+
+def traps():
+    try:
+        with open(os.path.join(home(), "traps.json")) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+
+
+def save(data):
+    fd, tmp = tempfile.mkstemp(dir=home())
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f, ensure_ascii=False)
+    os.replace(tmp, os.path.join(home(), "traps.json"))
+
+
+def fake_content(path):
+    token = os.urandom(12).hex()
+    if path.endswith(".env"):
+        return f"DB_HOST=10.0.0.5\nDB_USER=admin\nDB_PASSWORD={token}\n"
+    return f"# backup accounts\nadmin : {token[:12]}\nroot : {token[12:]}\n"
+
+
+def snapshot(path):
+    st = os.lstat(path)
+    with open(path, "rb") as f:
+        sha = hashlib.sha256(f.read(1 << 20)).hexdigest()
+    return {"sha256": sha, "mtime": st.st_mtime_ns, "inode": st.st_ino, "mode": st.st_mode}
+
+
+def plant(paths):
+    data = traps()
+    for p in paths:
+        p = os.path.abspath(p)
+        try:
+            with open(p, "x") as f:  # never overwrite a real file
+                f.write(fake_content(p))
+        except FileExistsError:
+            raise CanaryError("ফাইল আগে থেকেই আছে, ফাঁদ বানানো হলো না: " + p)
+        data[p] = snapshot(p)
+        save(data)
+        print("ফাঁদ বসানো হলো:", p)
+
+
+def differences():
+    for path, old in traps().items():
+        try:
+            new = snapshot(path)
+        except FileNotFoundError:
+            yield path, "ফাইল নেই"
+            continue
+        except OSError:
+            yield path, "পড়া যায় না"
+            continue
+        if new["sha256"] != old["sha256"]:
+            yield path, "বিষয়বস্তু বদলেছে"
+        elif new != old:
+            yield path, "ফাইল আবার লেখা/অনুমতি বদলানো হয়েছে"
+
+
+def alert(path, what, command):
+    line = f"{time.strftime('%F %T')} সতর্কতা: {what}: {path}"
+    print(line, flush=True)
+    with open(os.path.join(home(), "alerts.log"), "a") as f:
+        f.write(line + "\n")
+    if command:
+        try:
+            subprocess.Popen(command, env={**os.environ, "SA_CANARY_PATH": path, "SA_CANARY_EVENT": what},
+                             stdin=subprocess.DEVNULL)
+        except OSError as e:
+            print("sa-canary: কমান্ড চলেনি:", e, file=sys.stderr)
+
+
+def watch(command):
+    paths = list(traps())
+    if not paths:
+        raise CanaryError("কোনো ফাঁদ নেই: sa-canary plant")
+    libc = ctypes.CDLL(None, use_errno=True)
+    fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+    if fd < 0:
+        raise CanaryError("inotify চালু হলো না")
+    mask = 0
+    for bit in EVENTS:
+        mask |= bit
+    ids, missing = {}, set(paths)
+
+    def arm():
+        for path in list(missing):
+            wd = libc.inotify_add_watch(fd, os.fsencode(path), mask)
+            if wd >= 0:
+                ids[wd] = path
+                missing.discard(path)
+
+    arm()
+    for path in missing:
+        alert(path, "পাহারা শুরুর সময়ই ফাইল নেই", command)
+    print("পাহারা চলছে:", len(ids), "টি ফাইল (থামাতে Ctrl+C)", flush=True)
+    last = {}
+    while True:
+        if select.select([fd], [], [], 2)[0]:
+            buf, i = os.read(fd, 65536), 0
+            while i + 16 <= len(buf):
+                wd, got, _, size = struct.unpack_from("iIII", buf, i)
+                i += 16 + size
+                path = ids.get(wd)
+                if not path:
+                    continue
+                if got & IGNORED:
+                    del ids[wd]
+                    missing.add(path)
+                    continue
+                for bit, what in EVENTS.items():
+                    if got & bit and time.monotonic() - last.get((path, bit), -60) > 10:
+                        last[path, bit] = time.monotonic()
+                        alert(path, what, command)
+                if got & 0x800:
+                    libc.inotify_rm_watch(fd, wd)
+        arm()
+
+
+def main():
+    argv = sys.argv[1:]
+    cut = argv.index("--") if "--" in argv else len(argv)
+    p = argparse.ArgumentParser(prog="sa-canary", description="ফাঁদ-ফাইল কেউ ছুঁলে সতর্কতা")
+    p.add_argument("--version", action="version", version=VERSION)
+    sub = p.add_subparsers(dest="do", required=True)
+    sub.add_parser("plant").add_argument("paths", nargs="+")
+    sub.add_parser("remove").add_argument("path")
+    for x in ("list", "check", "log"):
+        sub.add_parser(x)
+    sub.add_parser("watch", usage="sa-canary watch [-- সতর্কতায় চালানোর কমান্ড]")
+    n = p.parse_args(argv[:cut])
+    try:
+        if n.do == "plant":
+            plant(n.paths)
+        elif n.do == "list":
+            print("\n".join(traps()) or "কোনো ফাঁদ নেই")
+        elif n.do == "check":
+            found = list(differences())
+            for path, what in found:
+                print("!!", what + ":", path)
+            if not found:
+                print("বদল বা মুছে ফেলা ধরা পড়েনি (শুধু পড়া হলে check ধরতে পারে না)")
+            return 1 if found else 0
+        elif n.do == "log":
+            path = os.path.join(home(), "alerts.log")
+            if os.path.exists(path):
+                with open(path) as f:
+                    print(f.read(), end="")
+        elif n.do == "remove":
+            data, path = traps(), os.path.abspath(n.path)
+            if path not in data:
+                raise CanaryError("এটা ফাঁদের তালিকায় নেই")
+            if os.path.lexists(path):
+                if snapshot(path)["sha256"] == data[path]["sha256"]:
+                    os.unlink(path)
+                else:
+                    print("ফাইলটা বদলানো, তাই মোছা হলো না; শুধু তালিকা থেকে বাদ")
+            del data[path]
+            save(data)
+        else:
+            watch(argv[cut + 1:])
+    except KeyboardInterrupt:
+        return 130
+    except (CanaryError, OSError, ValueError) as e:
+        print("sa-canary:", e, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

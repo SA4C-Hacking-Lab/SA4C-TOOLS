@@ -1,0 +1,1 @@
+{"id":"T_FIRMWARE","name":"sa-firmware","version":"1.0.0","package":"sa-firmware","arch":"all","depends":["python","squashfs-tools-ng"],"license":"Apache-2.0","third_party":[],"status":"complete-host-tested","device_tested":false}

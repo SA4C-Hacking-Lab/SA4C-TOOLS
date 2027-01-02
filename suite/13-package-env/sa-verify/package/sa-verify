@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""sa-verify: check a file's hash, a signed checksum list, or a .deb against the signed apt index."""
+import argparse, base64, glob, gzip, hashlib, lzma, os, re, shutil, signal, subprocess, sys, tempfile
+
+VERSION = "1.0.0"
+OK, UNSIGNED, MISMATCH, CANNOT = 0, 1, 2, 3
+
+
+class VerifyError(Exception):
+    pass
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def binary_key(path, temp):
+    """gpgv needs binary keyrings; dearmor .asc keys."""
+    with open(path, "rb") as f:
+        data = f.read()
+    if b"-----BEGIN PGP PUBLIC KEY BLOCK-----" in data:
+        out = b""
+        for block in re.findall(rb"-----BEGIN PGP PUBLIC KEY BLOCK-----(.*?)-----END", data, re.S):
+            lines = block.replace(b"\r", b"").strip(b"\n").split(b"\n")
+            if b"" in lines:
+                lines = lines[lines.index(b"") + 1:]
+            out += base64.b64decode(b"".join(l for l in lines if not l.startswith(b"=")))
+        data = out
+    fd, name = tempfile.mkstemp(dir=temp, suffix=".gpg")
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    return name
+
+
+def gpgv(keys, temp, *args):
+    if not shutil.which("gpgv"):
+        raise VerifyError("gpgv নেই: sa install gpgv")
+    if not keys:
+        raise VerifyError("বিশ্বস্ত key পাওয়া যায়নি")
+    cmd = ["gpgv", "--status-fd", "1"]
+    for key in keys:
+        cmd += ["--keyring", binary_key(key, temp)]
+    r = subprocess.run(cmd + list(args), capture_output=True, text=True, errors="replace")
+    signers = re.findall(r"^\[GNUPG:\] VALIDSIG (\w+)", r.stdout, re.M)
+    bad = re.search(r"^\[GNUPG:\] (BADSIG|EXPKEYSIG|REVKEYSIG|EXPSIG|ERRSIG)", r.stdout, re.M)
+    return signers[0] if r.returncode == 0 and signers and not bad else None
+
+
+def deb_fields(path):
+    if not shutil.which("dpkg-deb"):
+        raise VerifyError("dpkg-deb নেই")
+    r = subprocess.run(["dpkg-deb", "-f", os.path.abspath(path), "Package", "Version", "Architecture"],
+                       capture_output=True, text=True)
+    fields = dict(line.split(": ", 1) for line in r.stdout.splitlines() if ": " in line)
+    if r.returncode or len(fields) != 3:
+        raise VerifyError("সঠিক .deb নয়")
+    return fields
+
+
+def read_index(path):
+    opener = gzip.open if path.endswith(".gz") else lzma.open if path.endswith(".xz") else open
+    with opener(path, "rb") as f:
+        return f.read()
+
+
+def stanzas(data):
+    for block in data.decode("utf-8", "replace").split("\n\n"):
+        yield dict(line.split(": ", 1) for line in block.split("\n") if ": " in line and not line.startswith(" "))
+
+
+def signed_release_covers(index, lists, keys, temp):
+    """True when a validly signed InRelease of the same repository lists this index's SHA-256."""
+    name = os.path.basename(index)
+    digest = sha256(index)
+    for release in glob.glob(os.path.join(lists, "*InRelease")):
+        prefix = os.path.basename(release)[:-len("InRelease")]
+        if not name.startswith(prefix):
+            continue
+        out = os.path.join(temp, "release")
+        if os.path.exists(out):
+            os.unlink(out)
+        signer = gpgv(keys, temp, "--output", out, release)
+        if not signer:
+            continue
+        with open(out, errors="replace") as f:
+            text = f.read()
+        section = re.search(r"^SHA256:\n((?: .*\n?)+)", text, re.M)
+        for line in section.group(1).splitlines() if section else []:
+            parts = line.split()
+            # apt stores list files with "/" turned into "_"
+            if len(parts) == 3 and parts[0] == digest and prefix + parts[2].replace("/", "_") == name:
+                return signer
+    return None
+
+
+def verify_deb(path, lists, keys, temp):
+    want, digest = deb_fields(path), sha256(path)
+    same_version, matches = False, []
+    for index in sorted(glob.glob(os.path.join(lists, "*Packages*"))):
+        if not index.endswith(("Packages", ".gz", ".xz")):
+            continue
+        for entry in stanzas(read_index(index)):
+            if all(entry.get(k) == v for k, v in want.items()):
+                same_version = True
+                if entry.get("SHA256") == digest:
+                    matches.append(index)
+    label = "%s %s (%s)" % (want["Package"], want["Version"], want["Architecture"])
+    if not matches:
+        if same_version:
+            print("অমিল: %s তালিকায় আছে, কিন্তু এই ফাইলের hash আলাদা। ইনস্টল করবেন না।" % label)
+            return MISMATCH
+        print("যাচাই করা যায়নি: %s কোনো প্যাকেজ তালিকায় নেই (আগে sa update)।" % label)
+        return CANNOT
+    reason = "স্বাক্ষরিত InRelease দিয়ে নিশ্চিত করা যায়নি"
+    for index in matches:
+        try:
+            signer = signed_release_covers(index, lists, keys, temp)
+        except VerifyError as e:
+            reason = str(e)
+            break
+        if signer:
+            print("যাচাই হয়েছে: %s\nউৎস তালিকা: %s\nস্বাক্ষরকারী key: %s" % (label, os.path.basename(index), signer))
+            return OK
+    print("hash মিলেছে (%s), কিন্তু %s।" % (label, reason))
+    return UNSIGNED
+
+
+def verify_sums(listing, sig, keys, temp):
+    with tempfile.NamedTemporaryFile(dir=temp, delete=False) as copy, open(listing, "rb") as f:
+        data = f.read()
+        copy.write(data)  # verify and parse the very same bytes
+    signer = gpgv(keys, temp, sig, copy.name) if sig else None
+    if sig and not signer:
+        print("অমিল: checksum তালিকার স্বাক্ষর ঠিক নয়")
+        return MISMATCH
+    base, total, failed = os.path.dirname(os.path.abspath(listing)), 0, 0
+    for line in data.decode("utf-8", "replace").splitlines():
+        m = re.match(r"([0-9a-fA-F]{64}) [ *](.+)$", line)
+        if not m:
+            continue
+        total += 1
+        target = os.path.join(base, m.group(2))
+        good = os.path.isfile(target) and sha256(target) == m.group(1).lower()
+        failed += not good
+        print("%s  %s" % ("OK " if good else "FAIL", "".join(c if c.isprintable() else "?" for c in m.group(2))))
+    if not total:
+        print("তালিকায় কোনো SHA-256 লাইন নেই")
+        return CANNOT
+    if failed:
+        return MISMATCH
+    print("সব hash মিলেছে; স্বাক্ষরকারী %s" % signer if signer else "সব hash মিলেছে, তবে তালিকাটি স্বাক্ষর যাচাই ছাড়া")
+    return OK if signer else UNSIGNED
+
+
+def main(argv=None):
+    prefix = os.environ.get("PREFIX", "/data/data/com.sa4c.liton/files/usr")
+    p = argparse.ArgumentParser(prog="sa-verify", description="হ্যাশ, স্বাক্ষর ও প্যাকেজের উৎস যাচাই")
+    p.add_argument("--version", action="version", version=VERSION)
+    sub = p.add_subparsers(dest="action", required=True)
+    h = sub.add_parser("hash")
+    h.add_argument("file")
+    h.add_argument("sha256")
+    s = sub.add_parser("sums")
+    s.add_argument("list")
+    s.add_argument("--sig")
+    s.add_argument("--key", action="append", default=[])
+    d = sub.add_parser("deb")
+    d.add_argument("file")
+    d.add_argument("--lists", default=prefix + "/var/lib/apt/lists")
+    d.add_argument("--key", action="append", default=[])
+    a = p.parse_args(argv)
+    try:
+        with tempfile.TemporaryDirectory() as temp:
+            if a.action == "hash":
+                if not re.fullmatch(r"[0-9a-fA-F]{64}", a.sha256):
+                    raise VerifyError("SHA-256 ৬৪ অক্ষরের হতে হবে")
+                good = sha256(a.file) == a.sha256.lower()
+                print("মিলেছে (ফাইল অক্ষত; কে বানিয়েছে তা প্রমাণ হয় না)" if good else "অমিল: ফাইল আলাদা")
+                return OK if good else MISMATCH
+            if a.action == "sums":
+                if a.sig and not a.key:
+                    raise VerifyError("--sig দিলে --key দিন")
+                return verify_sums(a.list, a.sig, a.key, temp)
+            keys = a.key or (glob.glob(prefix + "/etc/apt/trusted.gpg.d/*.gpg")
+                             + glob.glob(prefix + "/etc/apt/trusted.gpg.d/*.asc"))
+            return verify_deb(a.file, a.lists, keys, temp)
+    except (VerifyError, OSError, ValueError, lzma.LZMAError) as e:
+        print("sa-verify: %s" % e, file=sys.stderr)
+        return CANNOT
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

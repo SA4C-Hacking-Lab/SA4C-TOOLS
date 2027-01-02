@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""sa-model-scan: inspect AI model files (pickle, PyTorch zip, npy/npz, safetensors, GGUF) without loading them."""
+import argparse, io, json, os, pickletools, re, signal, struct, sys, zipfile
+
+VERSION = "1.0.0"
+HIGH, MEDIUM = "HIGH", "MEDIUM"
+LIMIT = 200 << 20
+# Exact (module, name) pairs that ordinary checkpoints use. Anything else is reported.
+ALLOWED = {("collections", "OrderedDict"), ("torch._utils", "_rebuild_tensor_v2"),
+           ("torch._utils", "_rebuild_parameter"), ("torch", "FloatStorage"), ("torch", "HalfStorage"),
+           ("torch", "DoubleStorage"), ("torch", "LongStorage"), ("torch", "IntStorage"),
+           ("torch", "ShortStorage"), ("torch", "CharStorage"), ("torch", "ByteStorage"),
+           ("torch", "BoolStorage"), ("torch", "BFloat16Storage"), ("numpy", "ndarray"), ("numpy", "dtype"),
+           ("numpy.core.multiarray", "_reconstruct"), ("numpy._core.multiarray", "_reconstruct")}
+DANGEROUS = {"os", "posix", "nt", "subprocess", "sys", "builtins", "__builtin__", "socket", "shutil",
+             "importlib", "runpy", "pty", "commands", "code", "ctypes", "webbrowser", "pickle", "operator",
+             "functools", "marshal", "types"}
+STRINGS = {"SHORT_BINUNICODE", "BINUNICODE", "BINUNICODE8", "UNICODE", "SHORT_BINSTRING", "BINSTRING", "STRING"}
+
+
+class Incomplete(Exception):
+    pass
+
+
+def finding(level, why):
+    return {"level": level, "why": why}
+
+
+def check_import(module, name):
+    if (module, name) in ALLOWED:
+        return []
+    text = "%r.%r" % (module, name)
+    if module is None:
+        return [finding(HIGH, "লুকানো import: নাম বের করা যায়নি")]
+    if module.split(".")[0] in DANGEROUS:
+        return [finding(HIGH, "লোড করলে বিপজ্জনক ফাংশন চালাতে পারে: " + text)]
+    return [finding(MEDIUM, "অচেনা import (লোড করলে এর কোড চলবে): " + text)]
+
+
+def scan_pickle(data):
+    """Walk the opcodes of one or more concatenated pickles. Never unpickles anything."""
+    found, pos, done = [], 0, 0
+    while pos < len(data):
+        stream = io.BytesIO(data[pos:])
+        stack, memo, count = [], {}, 0
+        try:
+            for op, arg, _ in pickletools.genops(stream):
+                name = op.name
+                if name in ("GLOBAL", "INST"):
+                    found += check_import(*arg.split(" ", 1))
+                    stack.append(None)
+                elif name == "STACK_GLOBAL":
+                    pair = stack[-2:] if len(stack) >= 2 else [None, None]
+                    ok = all(isinstance(x, str) for x in pair)
+                    found += check_import(*(pair if ok else (None, None)))
+                    stack.append(None)
+                elif name in ("EXT1", "EXT2", "EXT4"):
+                    found.append(finding(HIGH, "extension registry import"))
+                elif name in STRINGS:
+                    stack.append(arg if isinstance(arg, str) else None)
+                elif name == "MEMOIZE":
+                    memo[len(memo)] = stack[-1] if stack else None
+                elif name in ("PUT", "BINPUT", "LONG_BINPUT"):
+                    memo[arg] = stack[-1] if stack else None
+                elif name in ("GET", "BINGET", "LONG_BINGET"):
+                    stack.append(memo.get(arg))
+                elif name not in ("PROTO", "FRAME", "STOP"):
+                    stack.append(None)  # unknown value: never let an older string stand in for it
+                count += 1
+        except Exception as e:
+            if done:
+                raise Incomplete("pickle-এর পরে অতিরিক্ত ডেটা আছে, সেটি পরীক্ষা হয়নি")
+            raise Incomplete("pickle পড়া যায়নি: %s" % e)
+        pos += stream.tell()
+        done += 1
+    return found
+
+
+def scan_npy(data):
+    if len(data) < 12 or not data.startswith(b"\x93NUMPY"):
+        raise Incomplete("নষ্ট npy")
+    wide = data[6] >= 2
+    size = struct.unpack("<I" if wide else "<H", data[8:12 if wide else 10])[0]
+    start = (12 if wide else 10) + size
+    header = data[12 if wide else 10:start].decode("latin-1")
+    if re.search(r"'descr':\s*'[<>|=]?[biufcSUVmM]\d*", header):
+        return []
+    return scan_pickle(data[start:])
+
+
+def scan_safetensors(data):
+    size = struct.unpack("<Q", data[:8])[0]
+    if size > len(data) - 8 or size > 100 << 20:
+        return [finding(HIGH, "safetensors header-এর আকার ভুল")]
+    try:
+        header = json.loads(data[8:8 + size])
+        spans = sorted(tuple(v["data_offsets"]) for k, v in header.items() if k != "__metadata__")
+        end = 0
+        for start, stop in spans:
+            if start != end or stop < start:
+                return [finding(HIGH, "tensor offset ওভারল্যাপ বা ফাঁকা")]
+            end = stop
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return [finding(HIGH, "safetensors header নষ্ট")]
+    return [] if end == len(data) - 8 - size else [finding(MEDIUM, "ডেটার আকার header-এর সাথে মেলে না")]
+
+
+def scan_gguf(data):
+    pos = 4
+    sizes = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
+
+    def take(n):
+        nonlocal pos
+        if n < 0 or pos + n > len(data):
+            raise Incomplete("GGUF কাটা বা নষ্ট")
+        pos += n
+        return data[pos - n:pos]
+
+    def number(fmt):
+        return struct.unpack(fmt, take(struct.calcsize(fmt)))[0]
+
+    def string():
+        return take(number("<Q")).decode("utf-8", "replace")
+
+    def value(kind, depth=0):
+        if kind == 8:
+            return string()
+        if kind == 9 and depth < 2:
+            item, n = number("<I"), number("<Q")
+            if n > len(data):
+                raise Incomplete("GGUF-এ অস্বাভাবিক বড় তালিকা")
+            for _ in range(n):
+                value(item, depth + 1)
+            return None
+        if kind not in sizes:
+            raise Incomplete("GGUF-এ অচেনা ধরন")
+        take(sizes[kind])
+
+    if number("<I") not in (2, 3):
+        raise Incomplete("অসমর্থিত GGUF ভার্সন")
+    number("<Q")
+    found = []
+    for _ in range(number("<Q")):
+        key = string()
+        item = value(number("<I"))
+        if "chat_template" in key and item and re.search(r"__\w+__|\bos\.|subprocess|popen|\beval\b|\bimport\b", item):
+            found.append(finding(HIGH, "chat template-এ কোড চালানোর চেষ্টা: " + key))
+    return found
+
+
+def scan(path):
+    with open(path, "rb") as f:
+        magic = f.read(8)
+        f.seek(0)
+        if magic.startswith(b"GGUF"):
+            return scan_gguf(f.read(64 << 20))  # metadata sits at the start
+        if os.path.getsize(path) > LIMIT:
+            raise Incomplete("ফাইল 200 MB-এর বড়; পরীক্ষা হয়নি")
+        if zipfile.is_zipfile(f) and magic.startswith(b"PK"):
+            found, total, pickles = [], 0, 0
+            with zipfile.ZipFile(f) as z:
+                for info in z.infolist():
+                    total += info.file_size
+                    if total > LIMIT:
+                        raise Incomplete("zip-এর ভেতরে অতিরিক্ত বড় ডেটা")
+                    name = info.filename
+                    with z.open(info) as member:
+                        head = member.read(6)
+                    if name.endswith((".pkl", ".pickle")) or head.startswith((b"\x80\x02", b"\x80\x03", b"\x80\x04", b"\x80\x05")):
+                        # Raw tensor bytes under data/ can look like a pickle header by chance.
+                        if re.search(r"(^|/)data/\d+$", name):
+                            continue
+                        found += scan_pickle(z.read(info))
+                        pickles += 1
+                    elif head.startswith(b"\x93NUMPY"):
+                        found += scan_npy(z.read(info))
+                        pickles += 1
+            if not pickles:
+                raise Incomplete("zip-এর ভেতরে পরিচিত মডেল ডেটা নেই")
+            return found
+        f.seek(0)  # is_zipfile() moved the file position
+        data = f.read()
+    if not data:
+        raise Incomplete("ফাইল খালি")
+    if magic.startswith(b"\x93NUMPY"):
+        return scan_npy(data)
+    if path.endswith(".safetensors"):
+        if len(data) < 8:
+            raise Incomplete("ফাইল খুব ছোট")
+        return scan_safetensors(data)
+    if magic[:1] == b"\x80" or path.endswith((".pkl", ".pickle", ".pt", ".pth", ".bin", ".ckpt", ".joblib")):
+        return scan_pickle(data)
+    raise Incomplete("অচেনা ফরম্যাট")
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sa-model-scan", description="AI মডেল ফাইল লোড না করে পরীক্ষা")
+    p.add_argument("files", nargs="+")
+    p.add_argument("--version", action="version", version=VERSION)
+    a = p.parse_args(argv)
+    worst = 0
+    for path in a.files:
+        try:
+            found = scan(path)
+        except (Incomplete, OSError, zipfile.BadZipFile, struct.error, RuntimeError, NotImplementedError) as e:
+            print("%s: অসম্পূর্ণ, লোড করবেন না: %s" % (path, e))
+            worst = max(worst, 3)
+            continue
+        unique = list({f["why"]: f for f in found}.values())
+        for f in unique:
+            print("%s: [%s] %s" % (path, f["level"], f["why"]))
+        if not unique:
+            print("%s: পরিচিত ঝুঁকি পাওয়া যায়নি (নিরাপত্তার পূর্ণ প্রমাণ নয়)" % path)
+        worst = max(worst, 2 if any(f["level"] == HIGH for f in unique) else 1 if unique else 0)
+    return worst
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

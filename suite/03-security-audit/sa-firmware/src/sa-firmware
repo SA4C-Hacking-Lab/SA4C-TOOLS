@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""sa-firmware: unpack a firmware image and look for common weaknesses. Offline, never runs the content."""
+import argparse, bz2, io, lzma, math, os, re, shutil, subprocess, sys, tarfile, tempfile, zipfile, zlib
+
+VERSION = "1.0.0"
+MAX_IMAGE, MAX_PART, MAX_TOTAL, MAX_ITEMS, DEPTH = 256 << 20, 128 << 20, 512 << 20, 20000, 5
+MAGIC = {b"\x1f\x8b\x08": "gzip", b"\xfd7zXZ\x00": "xz", b"BZh9": "bzip2", b"hsqs": "squashfs",
+         b"070701": "cpio", b"PK\x03\x04": "zip", b"\x27\x05\x19\x56": "uImage", b"\x7fELF": "ELF",
+         b"\x5d\x00\x00\x80\x00": "lzma"}
+CHECKS = (
+    ("উচ্চ", "প্রাইভেট key ভেতরে আছে", re.compile(rb"-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----\s+[A-Za-z0-9+/]{40,}")),
+    ("উচ্চ", "পাসওয়ার্ড হ্যাশ", re.compile(rb"^[\w.-]{1,32}:\$[0-9a-z]{1,2}\$[^:\n]{8,}:", re.M)),
+    ("উচ্চ", "পাসওয়ার্ড ছাড়া root", re.compile(rb"^root::0:0:|^root::\d*:", re.M)),
+    ("উচ্চ", "telnet সার্ভিস চালু হয়", re.compile(rb"^[^#\n]{0,80}\btelnetd\b(?:[ \t]+-|[ \t]*&)", re.M)),
+    ("মাঝারি", "পুরোনো (সমর্থন শেষ) OpenSSL", re.compile(rb"OpenSSL (?:0\.9|1\.0|1\.1)\.\d+[a-z]{0,2}")),
+    ("তথ্য", "সফটওয়্যার ভার্সন", re.compile(rb"(?:BusyBox v|dropbear_|dnsmasq-|OpenSSL 3\.)\d+(?:\.\d+)+")),
+)
+
+
+class Scan:
+    def __init__(self):
+        self.total = self.items = 0
+        self.findings, self.formats, self.notes = {}, {}, set()
+
+    def add(self, level, title, where, text=""):
+        self.findings.setdefault((level, title, text), where)
+
+    def blob(self, data, where, depth):
+        self.items += 1
+        self.total += len(data)
+        if self.items > MAX_ITEMS or self.total > MAX_TOTAL:
+            self.notes.add("সীমা শেষ: কিছু অংশ পরীক্ষা হয়নি")
+            return
+        for level, title, rx in CHECKS:
+            for m in rx.finditer(data):
+                text = m[0].decode(errors="replace") if level != "উচ্চ" else ""  # never print secrets
+                self.add(level, title, where, text)
+        if depth >= DEPTH:
+            self.notes.add("অনেক গভীর স্তর বাদ দেওয়া হয়েছে")
+            return
+        for magic, kind in MAGIC.items():
+            start, tries = 0, 0
+            while tries < 40:
+                i = data.find(magic, start)
+                if i < 0:
+                    break
+                start, tries = i + 1, tries + 1
+                if self.open(kind, data, i, f"{where}@{i:#x}", depth):
+                    if kind in ("zip", "cpio"):
+                        break  # one archive covers all its member headers
+
+    def open(self, kind, data, i, where, depth):
+        try:
+            if kind in ("gzip", "xz", "bzip2", "lzma"):
+                d = (zlib.decompressobj(31) if kind == "gzip" else bz2.BZ2Decompressor() if kind == "bzip2"
+                     else lzma.LZMADecompressor(memlimit=MAX_PART))
+                out = d.decompress(data[i:], MAX_PART)
+                if not out:
+                    return False
+                if not d.eof:
+                    self.notes.add(f"{where}: আংশিক খোলা গেছে")
+                self.formats[where] = kind
+                self.blob(out, where, depth + 1)
+            elif kind == "zip":
+                with zipfile.ZipFile(io.BytesIO(data[i:])) as z:
+                    self.formats[where] = kind
+                    for info in z.infolist():
+                        if info.file_size > MAX_PART or info.flag_bits & 1:
+                            self.notes.add(f"{info.filename}: বড় বা পাসওয়ার্ডযুক্ত, বাদ")
+                        elif not info.is_dir():
+                            self.blob(z.read(info), f"{where}:{info.filename}", depth + 1)
+            elif kind == "cpio":
+                self.cpio(data, i, where, depth)
+            elif kind == "squashfs":
+                self.squashfs(data[i:], where, depth)
+            else:
+                self.formats[where] = kind
+        except (OSError, zlib.error, lzma.LZMAError, zipfile.BadZipFile, ValueError, EOFError,
+                RuntimeError, NotImplementedError, MemoryError):
+            return False
+        return True
+
+    def cpio(self, data, i, where, depth):
+        while data[i:i + 6] == b"070701" and self.items <= MAX_ITEMS:
+            size, namelen = int(data[i + 54:i + 62], 16), int(data[i + 94:i + 102], 16)
+            name = data[i + 110:i + 110 + namelen - 1].decode(errors="replace")
+            body = i + ((110 + namelen + 3) & ~3)
+            if name == "TRAILER!!!":
+                break
+            self.formats[where] = "cpio"
+            if size:
+                self.blob(data[body:body + size], f"{where}:{name}", depth + 1)
+            i = body + ((size + 3) & ~3)
+
+    def squashfs(self, data, where, depth):
+        if len(data) < 96 or data[28:30] not in (b"\x03\x00", b"\x04\x00"):
+            return
+        self.formats[where] = "squashfs"
+        tool = shutil.which("unsquashfs") or shutil.which("rdsquashfs")  # Termux ships the latter
+        if not tool:
+            self.notes.add("squashfs খোলা হয়নি: sa install squashfs-tools-ng")
+            return
+        with tempfile.TemporaryDirectory() as tmp:
+            image, root = os.path.join(tmp, "image"), os.path.join(tmp, "root")
+            with open(image, "wb") as f:
+                f.write(data)
+            try:
+                args = (["-no-xattrs", "-d", root, image] if tool.endswith("unsquashfs")
+                        else ["-u", "/", "-p", root, image])
+                if tool.endswith("rdsquashfs"):
+                    os.mkdir(root)
+                r = subprocess.run([tool, *args], capture_output=True, timeout=600)
+            except subprocess.TimeoutExpired:
+                r = None
+            if r is None or r.returncode:
+                self.notes.add(f"{where}: squashfs পুরো খোলা যায়নি")
+            for base, _, names in os.walk(root):
+                for name in names:
+                    path = os.path.join(base, name)
+                    if os.path.islink(path) or not os.path.isfile(path):
+                        continue  # a link in the image must never reach the phone's files
+                    rel = os.path.relpath(path, root)
+                    try:
+                        if os.path.getsize(path) <= MAX_PART:
+                            with open(path, "rb") as f:
+                                self.blob(f.read(), f"{where}:{rel}", depth + 1)
+                    except OSError:
+                        self.notes.add(f"{rel}: পড়া যায়নি")
+
+
+def entropy(data):
+    sample = data[:4 << 20]
+    if not sample:
+        return 0.0
+    return -sum(c / len(sample) * math.log2(c / len(sample)) for c in (sample.count(bytes([b])) for b in range(256)) if c)
+
+
+def clean(text):
+    return "".join(c if c.isprintable() else "?" for c in text)
+
+
+def main():
+    p = argparse.ArgumentParser(prog="sa-firmware", description="ফার্মওয়্যার ইমেজে দুর্বলতা খোঁজা")
+    p.add_argument("--version", action="version", version=VERSION)
+    p.add_argument("image")
+    n = p.parse_args()
+    try:
+        if os.path.getsize(n.image) > MAX_IMAGE:
+            raise ValueError("ইমেজ ২৫৬ MB-র বেশি")
+        with open(n.image, "rb") as f:
+            data = f.read()
+    except (OSError, ValueError) as e:
+        print("sa-firmware:", e, file=sys.stderr)
+        return 2
+    s = Scan()
+    s.blob(data, "image", 0)
+    e = entropy(data)
+    print(f"আকার: {len(data)} বাইট, entropy {e:.2f}/8")
+    if e > 7.9 and not s.formats:
+        print("ইমেজটি সম্ভবত এনক্রিপ্টেড বা অচেনা ফরম্যাটে চাপা; ভেতরে দেখা যায়নি")
+    print("\nপাওয়া অংশ:", len(s.formats))
+    for where, kind in list(s.formats.items())[:20]:
+        print(" ", kind, clean(where))
+    print("\nফলাফল:", len(s.findings))
+    order = {"উচ্চ": 0, "মাঝারি": 1, "তথ্য": 2}
+    for (level, title, text), where in sorted(s.findings.items(), key=lambda x: order[x[0][0]]):
+        print(f"  [{level}] {title} {clean(text)}\n      {clean(where)}")
+    for note in sorted(s.notes)[:10]:
+        print("নোট:", clean(note))
+    print("\nকিছু না পাওয়া মানে ইমেজটি নিরাপদ, তা নয়।")
+    return 1 if any(k[0] == "উচ্চ" for k in s.findings) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

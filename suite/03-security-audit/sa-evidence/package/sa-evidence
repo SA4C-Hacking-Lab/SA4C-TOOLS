@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""sa-evidence: keep incident evidence in a hash-chained ledger so later changes show."""
+import argparse, fcntl, hashlib, json, os, re, shutil, sys, tempfile, time, zipfile
+
+VERSION = "1.0.0"
+ZERO = "0" * 64
+
+
+class EvidenceError(Exception):
+    pass
+
+
+def case_dir(name, create=False):
+    if not re.fullmatch(r"[A-Za-z0-9][\w-]{0,60}", name):
+        raise EvidenceError("কেসের নামে শুধু অক্ষর, সংখ্যা, - ও _")
+    root = os.environ.get("SA_EVIDENCE_HOME") or os.path.expanduser("~/.sa-evidence")
+    d = os.path.join(root, name)
+    if create:
+        os.makedirs(root, mode=0o700, exist_ok=True)
+        try:
+            os.mkdir(d, 0o700)
+        except FileExistsError:
+            raise EvidenceError("কেস আগে থেকেই আছে")
+        os.mkdir(os.path.join(d, "files"), 0o700)
+    elif not os.path.isdir(d):
+        raise EvidenceError("কেস নেই: sa-evidence new " + name)
+    return d
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for part in iter(lambda: f.read(1 << 20), b""):
+            h.update(part)
+    return h.hexdigest()
+
+
+def entry_hash(e):
+    body = {k: v for k, v in e.items() if k != "hash"}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def entries(d):
+    try:
+        with open(os.path.join(d, "ledger.jsonl"), encoding="utf-8") as f:
+            return [json.loads(x) for x in f]
+    except FileNotFoundError:
+        return []
+
+
+def verify(d, head=None):
+    """Return a list of problems; empty means everything matches."""
+    problems, prev, seen, known = [], ZERO, set(), entries(d)
+    for i, e in enumerate(known, 1):
+        if e.get("n") != i or e.get("prev") != prev or e.get("hash") != entry_hash(e):
+            problems.append(f"খাতার {i} নম্বর লাইন বদলানো বা বাদ পড়েছে")
+        prev = e.get("hash")
+        if name := e.get("file"):
+            seen.add(name)
+            path = os.path.join(d, "files", os.path.basename(name))
+            if not os.path.isfile(path):
+                problems.append("ফাইল নেই: " + name)
+            elif digest(path) != e.get("sha256"):
+                problems.append("ফাইল বদলে গেছে: " + name)
+    for extra in sorted(set(os.listdir(os.path.join(d, "files"))) - seen):
+        problems.append("খাতায় নেই এমন ফাইল: " + extra)
+    if head and not any(e.get("hash", "").startswith(head.lower()) for e in known):
+        problems.append("আপনার টুকে রাখা head খাতায় নেই: খাতা নতুন করে লেখা বা ছাঁটা হয়েছে")
+    return problems
+
+
+def append(d, record):
+    known = entries(d)
+    e = {"n": len(known) + 1, "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+         "prev": known[-1]["hash"] if known else ZERO, **record}
+    e["hash"] = entry_hash(e)
+    with open(os.path.join(d, "ledger.jsonl"), "a", encoding="utf-8") as f:
+        f.write(json.dumps(e, ensure_ascii=False) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    return e
+
+
+def add(d, source, note):
+    if not os.path.isfile(source):
+        raise EvidenceError("ফাইল নেই: " + source)
+    st = os.stat(source)
+    name = f"{len(entries(d)) + 1:04d}-{os.path.basename(source)[:150]}"
+    target = os.path.join(d, "files", name)
+    shutil.copyfile(source, target)
+    os.chmod(target, 0o400)
+    return append(d, {"file": name, "sha256": digest(target), "size": os.path.getsize(target),
+                      "source": os.path.abspath(source),
+                      "modified": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(st.st_mtime)), "note": note})
+
+
+def export(d, out):
+    if os.path.exists(out):
+        raise EvidenceError("আগে থেকেই আছে: " + out)
+    with zipfile.ZipFile(out, "x", zipfile.ZIP_DEFLATED) as z:
+        z.write(os.path.join(d, "ledger.jsonl"), "ledger.jsonl")
+        for name in sorted(os.listdir(os.path.join(d, "files"))):
+            z.write(os.path.join(d, "files", name), "files/" + name)
+
+
+def main():
+    p = argparse.ArgumentParser(prog="sa-evidence", description="ঘটনার প্রমাণ হ্যাশ-চেইনসহ সংরক্ষণ")
+    p.add_argument("--version", action="version", version=VERSION)
+    sub = p.add_subparsers(dest="do", required=True)
+    for x in ("new", "add", "note", "verify", "report", "export"):
+        s = sub.add_parser(x)
+        s.add_argument("case")
+        if x == "add":
+            s.add_argument("files", nargs="+")
+            s.add_argument("--note", default="")
+        elif x == "note":
+            s.add_argument("text")
+        elif x == "verify":
+            s.add_argument("--head")
+        elif x == "export":
+            s.add_argument("out")
+    n = p.parse_args()
+    try:
+        d = case_dir(n.case, create=n.do == "new")
+        with open(os.path.join(d, "lock"), "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if n.do == "new":
+                e = append(d, {"note": "কেস শুরু: " + n.case})
+            elif n.do == "add":
+                for source in n.files:
+                    e = add(d, source, n.note)
+                    print("রাখা হলো:", e["file"], e["sha256"][:16])
+            elif n.do == "note":
+                e = append(d, {"note": n.text})
+            elif n.do == "report":
+                for x in entries(d):
+                    print(f"{x['n']}. {x['time']}  {x.get('file', '')}  {x.get('note', '')}")
+                    if "sha256" in x:
+                        print("     sha256:", x["sha256"])
+                return 0
+            else:
+                problems = verify(d, getattr(n, "head", None))
+                if problems:
+                    print("\n".join("!! " + x for x in problems))
+                    return 1
+                if n.do == "export":
+                    export(d, n.out)
+                    print("এক্সপোর্ট:", n.out)
+                else:
+                    print("সব মিলেছে। head:", entries(d)[-1]["hash"])
+                return 0
+            print("head:", e["hash"])
+            print("এই head অন্য কোথাও টুকে রাখুন (যেমন নিজেকে মেসেজ)।")
+    except (EvidenceError, OSError, ValueError, KeyError, IndexError) as e:
+        print("sa-evidence:", e, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

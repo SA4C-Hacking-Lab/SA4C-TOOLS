@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""sa-pqlock: hybrid post-quantum (ML-KEM-768 + X25519) file encryption."""
+import argparse, getpass, hashlib, json, os, struct, sys, tempfile
+
+VERSION = "1.0.0"
+MAGIC, CHUNK, TAG = b"SAPQ1\n", 1 << 16, 16
+CT_LEN, PUB_LEN = 1088, 32
+
+
+class LockError(Exception):
+    pass
+
+
+def lib():
+    try:
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import mlkem, x25519
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+        mlkem.MLKEM768PrivateKey.generate()
+    except Exception:
+        raise LockError("ML-KEM সমর্থিত python-cryptography দরকার: sa upgrade python-cryptography openssl")
+    return mlkem, x25519, AESGCM, HKDF, hashes
+
+
+def passphrase(new=False):
+    value = os.environ.get("SA_PQLOCK_PASSPHRASE")
+    if value is None:
+        value = getpass.getpass("পাসফ্রেজ: ")
+        if new and getpass.getpass("আবার: ") != value:
+            raise LockError("দুটি মেলেনি")
+    if new and len(value) < 8:
+        raise LockError("পাসফ্রেজ অন্তত ৮ অক্ষর")
+    return value.encode()
+
+
+def wrap_key(salt, new=False):
+    return hashlib.scrypt(passphrase(new), salt=salt, n=2 ** 15, r=8, p=1, maxmem=2 ** 26, dklen=32)
+
+
+def fingerprint(x_pub, k_pub):
+    return hashlib.sha256(x_pub + k_pub).hexdigest()[:32]
+
+
+def keygen(prefix):
+    mlkem, x25519, AESGCM, _, _ = lib()
+    for path in (prefix + ".key", prefix + ".pub"):
+        if os.path.exists(path):
+            raise LockError("আগে থেকেই আছে: " + path)
+    x, k = x25519.X25519PrivateKey.generate(), mlkem.MLKEM768PrivateKey.generate()
+    salt, nonce = os.urandom(16), os.urandom(12)
+    secret = x.private_bytes_raw() + k.private_bytes_raw()
+    box = AESGCM(wrap_key(salt, new=True)).encrypt(nonce, secret, MAGIC)
+    x_pub, k_pub = x.public_key().public_bytes_raw(), k.public_key().public_bytes_raw()
+    for path, data, mode in ((prefix + ".key", {"salt": salt.hex(), "nonce": nonce.hex(), "box": box.hex()}, 0o600),
+                             (prefix + ".pub", {"x25519": x_pub.hex(), "mlkem768": k_pub.hex()}, 0o644)):
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), "w") as f:
+            json.dump(data, f)
+    print("তৈরি:", prefix + ".key (গোপন),", prefix + ".pub (অন্যকে দিন)")
+    print("আঙুলের ছাপ:", fingerprint(x_pub, k_pub))
+
+
+def load_public(path):
+    with open(path) as f:
+        d = json.load(f)
+    return bytes.fromhex(d["x25519"]), bytes.fromhex(d["mlkem768"])
+
+
+def content_key(ss_kem, ss_x, transcript):
+    _, _, _, HKDF, hashes = lib()
+    return HKDF(algorithm=hashes.SHA256(), length=32, salt=None,
+                info=b"sa-pqlock v1" + hashlib.sha256(transcript).digest()).derive(ss_kem + ss_x)
+
+
+def nonce_for(index, final):
+    return index.to_bytes(11, "big") + (b"\x01" if final else b"\x00")
+
+
+def publish(out, work):
+    """Write through a temp file; the result appears only if work() succeeds, never over another file."""
+    if os.path.lexists(out):
+        raise LockError("আগে থেকেই আছে: " + out)
+    fd, tmp = tempfile.mkstemp(prefix=".sapq-", dir=os.path.dirname(os.path.abspath(out)))
+    try:
+        with os.fdopen(fd, "wb") as f:
+            work(f)
+        os.replace(tmp, out)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def encrypt(source, pubfile, out):
+    mlkem, x25519, AESGCM, _, _ = lib()
+    x_pub, k_pub = load_public(pubfile)
+    eph = x25519.X25519PrivateKey.generate()
+    ss_x = eph.exchange(x25519.X25519PublicKey.from_public_bytes(x_pub))
+    ss_kem, ct = mlkem.MLKEM768PublicKey.from_public_bytes(k_pub).encapsulate()
+    header = MAGIC + eph.public_key().public_bytes_raw() + ct
+    aes = AESGCM(content_key(ss_kem, ss_x, header + x_pub + k_pub))
+
+    def work(f):
+        f.write(header)
+        with open(source, "rb") as src:
+            index, part = 0, src.read(CHUNK)
+            while True:
+                following = src.read(CHUNK)
+                f.write(aes.encrypt(nonce_for(index, not following), part, header))
+                if not following:
+                    return
+                index, part = index + 1, following
+
+    publish(out, work)
+    print("এনক্রিপ্ট হলো:", out, "| প্রাপকের ছাপ:", fingerprint(x_pub, k_pub))
+
+
+def decrypt(source, keyfile, out):
+    mlkem, x25519, AESGCM, _, _ = lib()
+    with open(keyfile) as f:
+        d = json.load(f)
+    try:
+        secret = AESGCM(wrap_key(bytes.fromhex(d["salt"]))).decrypt(bytes.fromhex(d["nonce"]), bytes.fromhex(d["box"]), MAGIC)
+    except Exception:
+        raise LockError("key খোলা গেল না: ভুল পাসফ্রেজ বা নষ্ট ফাইল")
+    x = x25519.X25519PrivateKey.from_private_bytes(secret[:32])
+    k = mlkem.MLKEM768PrivateKey.from_seed_bytes(secret[32:])
+    with open(source, "rb") as src:
+        header = src.read(len(MAGIC) + PUB_LEN + CT_LEN)
+        if not header.startswith(MAGIC) or len(header) != len(MAGIC) + PUB_LEN + CT_LEN:
+            raise LockError("sa-pqlock ফাইল নয়")
+        eph = header[len(MAGIC):len(MAGIC) + PUB_LEN]
+        ss_x = x.exchange(x25519.X25519PublicKey.from_public_bytes(eph))
+        ss_kem = k.decapsulate(header[-CT_LEN:])
+        pubs = x.public_key().public_bytes_raw() + k.public_key().public_bytes_raw()
+        aes = AESGCM(content_key(ss_kem, ss_x, header + pubs))
+
+        def work(f):
+            index, part = 0, src.read(CHUNK + TAG)
+            while True:
+                following = src.read(CHUNK + TAG)
+                try:
+                    f.write(aes.decrypt(nonce_for(index, not following), part, header))
+                except Exception:
+                    raise LockError("ফাইল নষ্ট, কাটা পড়েছে, বা অন্য কারও key-র জন্য")
+                if not following:
+                    return
+                index, part = index + 1, following
+
+        publish(out, work)
+    print("খোলা হলো:", out)
+
+
+def main():
+    p = argparse.ArgumentParser(prog="sa-pqlock", description="পোস্ট-কোয়ান্টাম ফাইল এনক্রিপশন")
+    p.add_argument("--version", action="version", version=VERSION)
+    sub = p.add_subparsers(dest="do", required=True)
+    sub.add_parser("keygen").add_argument("prefix")
+    e = sub.add_parser("encrypt")
+    e.add_argument("file")
+    e.add_argument("--to", required=True, metavar="PUB")
+    e.add_argument("--out")
+    d = sub.add_parser("decrypt")
+    d.add_argument("file")
+    d.add_argument("--key", required=True)
+    d.add_argument("--out")
+    n = p.parse_args()
+    try:
+        if n.do == "keygen":
+            keygen(n.prefix)
+        elif n.do == "encrypt":
+            encrypt(n.file, n.to, n.out or n.file + ".sapq")
+        else:
+            if not n.out and not n.file.endswith(".sapq"):
+                raise LockError("--out দিন")
+            decrypt(n.file, n.key, n.out or n.file[:-5])
+    except KeyboardInterrupt:
+        return 130
+    except (LockError, OSError, ValueError, KeyError) as e:
+        print("sa-pqlock:", e, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

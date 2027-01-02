@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""sa-blackbox: flight recorder for a command. Keeps what happened just before it died."""
+import argparse, collections, json, os, re, selectors, shlex, shutil, signal, subprocess, sys, tempfile, time
+
+VERSION = "1.0.0"
+SECRET = re.compile(r"(?i)((?:passw(?:or)?d|token|secret|api[_-]?key)\s*[=:]\s*|Authorization:\s*|\bBearer\s+)(\S+(?: \S+)?)"
+                    r"|\bgh[pousr]_[A-Za-z0-9]{20,}|\bsk-[A-Za-z0-9_-]{20,}|(://[^/\s:]+:)[^/\s@]+@")
+
+
+def redact(text):
+    return SECRET.sub(lambda m: (m[1] + "***") if m[1] else (m[3] + "***@") if m[3] else "***", text)
+
+
+def folder():
+    d = os.environ.get("SA_BLACKBOX_HOME") or os.path.expanduser("~/.sa-blackbox")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    return d
+
+
+def sample():
+    s = {"time": time.strftime("%H:%M:%S")}
+    try:
+        with open("/proc/meminfo") as f:
+            info = dict(line.split(":", 1) for line in f)
+        s["ram_free_mb"] = int(info["MemAvailable"].split()[0]) // 1024
+    except (OSError, KeyError, ValueError):
+        pass
+    try:
+        s["disk_free_mb"] = shutil.disk_usage(os.getcwd()).free >> 20
+    except OSError:
+        pass
+    return s
+
+
+def save(path, data):
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), suffix=".tmp")
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+def reason(rc):
+    if rc >= 0:
+        return f"exit {rc}"
+    try:
+        name = signal.Signals(-rc).name
+    except ValueError:
+        name = str(-rc)
+    return f"signal {name}" + (" (মেমরির চাপে Android মেরে থাকতে পারে)" if name == "SIGKILL" else "")
+
+
+def run(cmd, keep, always):
+    path = os.path.join(folder(), f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}.json")
+    lines = collections.deque(maxlen=keep)
+    samples = collections.deque(maxlen=60)
+    data = {"cmd": redact(shlex.join(cmd)), "cwd": os.getcwd(), "started": time.strftime("%F %T"),
+            "pid": os.getpid(), "result": None}
+
+    def flush():
+        save(path, {**data, "output": [redact(x) for x in lines], "samples": list(samples)})
+
+    samples.append(sample())
+    flush()
+    try:
+        child = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    except OSError as e:
+        os.unlink(path)
+        print("sa-blackbox:", e, file=sys.stderr)
+        return 127
+
+    def forward(sig, _):
+        if child.poll() is None:
+            child.send_signal(sig)
+
+    for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(s, forward)
+    sel = selectors.DefaultSelector()
+    sel.register(child.stdout, selectors.EVENT_READ)
+    partial, last, done_at = b"", time.monotonic(), None
+    while True:
+        if sel.select(0.5):
+            chunk = os.read(child.stdout.fileno(), 65536)
+            if not chunk:
+                break
+            sys.stdout.buffer.write(chunk)
+            sys.stdout.buffer.flush()
+            *full, partial = (partial + chunk).split(b"\n")
+            lines.extend(x[-500:].decode(errors="replace") for x in full)
+            partial = partial[-500:]
+        now = time.monotonic()
+        if now - last >= 2:
+            samples.append(sample())
+            flush()
+            last = now
+        if child.poll() is not None:
+            done_at = done_at or now
+            if now - done_at > 1:  # a background grandchild may keep the pipe open
+                break
+    if partial:
+        lines.append(partial.decode(errors="replace"))
+    rc = child.wait()
+    samples.append(sample())
+    data["result"] = reason(rc)
+    if rc == 0 and not always:
+        os.unlink(path)
+    else:
+        flush()
+        print(f"sa-blackbox: {data['result']} — দেখুন: sa-blackbox last", file=sys.stderr)
+    return rc if rc >= 0 else 128 - rc
+
+
+def records():
+    d = folder()
+    return sorted((os.path.join(d, x) for x in os.listdir(d) if x.endswith(".json")), key=os.path.getmtime)
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def status(d):
+    return d["result"] or ("এখনো চলছে" if alive(d["pid"]) else "রেকর্ডার-সহ হঠাৎ বন্ধ (অ্যাপ/ফোন বন্ধ হয়ে থাকতে পারে)")
+
+
+def show(path):
+    with open(path) as f:
+        d = json.load(f)
+    print(f"কমান্ড: {d['cmd']}\nফোল্ডার: {d['cwd']}\nশুরু: {d['started']}\nফলাফল: {status(d)}\n--- শেষ আউটপুট ---")
+    print("\n".join(d["output"]) or "(কিছু নেই)")
+    print("--- অবস্থা ---")
+    for s in d["samples"][-5:]:
+        print(" ".join(f"{k}={v}" for k, v in s.items()))
+
+
+def main():
+    p = argparse.ArgumentParser(prog="sa-blackbox", description="ক্র্যাশের আগে কী ঘটেছিল তার রেকর্ড")
+    p.add_argument("--version", action="version", version=VERSION)
+    sub = p.add_subparsers(dest="do", required=True)
+    r = sub.add_parser("run")
+    r.add_argument("--lines", type=int, default=200)
+    r.add_argument("--keep", action="store_true", help="সফল হলেও রেকর্ড রাখুন")
+    r.add_argument("cmd", nargs=argparse.REMAINDER)
+    for x in ("last", "list", "clear"):
+        sub.add_parser(x)
+    n = p.parse_args()
+    try:
+        if n.do == "run":
+            cmd = n.cmd[1:] if n.cmd[:1] == ["--"] else n.cmd
+            if not cmd or n.lines < 1:
+                p.error("ব্যবহার: sa-blackbox run -- কমান্ড")
+            return run(cmd, n.lines, n.keep)
+        found = records()
+        if n.do == "clear":
+            for x in found:
+                os.unlink(x)
+            print("মুছে ফেলা হলো:", len(found))
+        elif not found:
+            print("কোনো রেকর্ড নেই")
+        elif n.do == "last":
+            show(found[-1])
+        else:
+            for x in found:
+                with open(x) as f:
+                    d = json.load(f)
+                print(d["started"], "|", status(d), "|", d["cmd"])
+    except (OSError, ValueError, KeyError) as e:
+        print("sa-blackbox:", e, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

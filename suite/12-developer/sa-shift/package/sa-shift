@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""sa-shift: run a heavy command on your own PC/server over SSH and bring the result back."""
+import argparse, json, os, re, shlex, shutil, subprocess, sys, tarfile, tempfile
+
+VERSION = "1.0.0"
+HOST = re.compile(r"[A-Za-z0-9_][\w.-]*(@[A-Za-z0-9_][\w.:-]*)?\Z")
+
+
+class ShiftError(Exception):
+    pass
+
+
+def config_path():
+    d = os.environ.get("SA_SHIFT_HOME") or os.path.expanduser("~/.sa-shift")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    return os.path.join(d, "hosts.json")
+
+
+def hosts():
+    try:
+        with open(config_path()) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+
+
+def relative(path):
+    clean = os.path.normpath(path)
+    if os.path.isabs(clean) or clean == ".." or clean.startswith("../") or clean.startswith("-"):
+        raise ShiftError("বর্তমান ফোল্ডারের ভেতরের আপেক্ষিক পথ দিন: " + path)
+    return clean
+
+
+def ssh(host, script, **kw):
+    return subprocess.Popen(["ssh", "-p", str(host["port"]), "--", host["addr"], script], **kw)
+
+
+def capture(host, script):
+    p = ssh(host, script, stdout=subprocess.PIPE, text=True)
+    out = p.communicate()[0]
+    if p.returncode:
+        raise ShiftError("SSH ব্যর্থ")
+    return out
+
+
+def upload(host, work, inputs):
+    p = ssh(host, f"tar -xf - -C {shlex.quote(work)}", stdin=subprocess.PIPE)
+    try:
+        with tarfile.open(fileobj=p.stdin, mode="w|") as t:
+            for x in inputs:
+                t.add(x)
+        p.stdin.close()
+    except BrokenPipeError:
+        pass
+    if p.wait():
+        raise ShiftError("ফাইল পাঠানো যায়নি")
+
+
+def download(host, work, outputs, dest, force):
+    with tempfile.TemporaryFile() as blob:
+        script = f"cd {shlex.quote(work)} && tar -cf - {shlex.join(outputs)}"
+        if ssh(host, script, stdout=blob).wait():
+            raise ShiftError("ফল আনা যায়নি (আউটপুট ফাইল তৈরি হয়েছিল?)")
+        blob.seek(0)
+        os.makedirs(dest, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=dest) as stage:
+            with tarfile.open(fileobj=blob) as t:
+                t.extractall(stage, filter="data")  # rejects paths and links leaving the folder
+            files = []
+            for root, dirs, names in os.walk(stage):
+                for name in names + [d for d in dirs if os.path.islink(os.path.join(root, d))]:
+                    files.append(os.path.relpath(os.path.join(root, name), stage))
+            real = os.path.realpath(dest)
+            for rel in files:
+                target = os.path.join(dest, rel)
+                if not os.path.realpath(os.path.dirname(target)).startswith(real):
+                    raise ShiftError("গন্তব্যের বাইরে লেখার চেষ্টা: " + rel)
+                if os.path.lexists(target) and not force:
+                    raise ShiftError(f"আগে থেকেই আছে: {target} (--force দিন)")
+            for rel in files:
+                target = os.path.join(dest, rel)
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                os.replace(os.path.join(stage, rel), target)
+                print("পাওয়া গেছে:", target)
+
+
+def run(name, inputs, outputs, dest, force, keep, cmd):
+    host = hosts().get(name)
+    if not host:
+        raise ShiftError("এই নামে হোস্ট নেই: sa-shift add")
+    if not shutil.which("ssh"):
+        raise ShiftError("sa install openssh")
+    inputs, outputs = [relative(x) for x in inputs], [relative(x) for x in outputs]
+    for x in inputs:
+        if not os.path.exists(x):
+            raise ShiftError("ফাইল নেই: " + x)
+    work = capture(host, 'mktemp -d "${TMPDIR:-/tmp}/sa-shift.XXXXXXXX"').strip()
+    if not re.fullmatch(r"/[\w./-]*sa-shift\.\w+", work):
+        raise ShiftError("রিমোটে ফোল্ডার তৈরি হলো না")
+    try:
+        if inputs:
+            upload(host, work, inputs)
+        rc = ssh(host, f"cd {shlex.quote(work)} && {shlex.join(cmd)}").wait()
+        if rc:
+            print("sa-shift: রিমোট কমান্ড ব্যর্থ, কোড", rc, file=sys.stderr)
+        elif outputs:
+            download(host, work, outputs, dest, force)
+        return rc
+    finally:
+        if keep:
+            print("রিমোটে রাখা হলো:", work)
+        else:
+            ssh(host, f"rm -rf -- {shlex.quote(work)}").wait()
+
+
+def main():
+    p = argparse.ArgumentParser(prog="sa-shift", description="ভারী কাজ নিজের PC/সার্ভারে পাঠানো")
+    p.add_argument("--version", action="version", version=VERSION)
+    sub = p.add_subparsers(dest="do", required=True)
+    a = sub.add_parser("add")
+    a.add_argument("name")
+    a.add_argument("addr", help="user@host")
+    a.add_argument("--port", type=int, default=22)
+    sub.add_parser("list")
+    r = sub.add_parser("run", usage="sa-shift run NAME [-i পথ] [-o পথ] -- কমান্ড")
+    r.add_argument("name")
+    r.add_argument("-i", action="append", default=[], help="পাঠানোর ফাইল/ফোল্ডার")
+    r.add_argument("-o", action="append", default=[], help="ফেরত আনার ফাইল/ফোল্ডার")
+    r.add_argument("--dest", default="shift-out")
+    r.add_argument("--force", action="store_true")
+    r.add_argument("--keep", action="store_true")
+    argv = sys.argv[1:]
+    cut = argv.index("--") if "--" in argv else len(argv)
+    n = p.parse_args(argv[:cut])  # everything after -- is the command, untouched
+    n.cmd = argv[cut + 1:]
+    try:
+        if n.do == "add":
+            if not HOST.match(n.addr) or not 0 < n.port < 65536:
+                raise ShiftError("ঠিকানা সঠিক নয়: user@host")
+            data = hosts()
+            data[n.name] = {"addr": n.addr, "port": n.port}
+            with open(config_path(), "w") as f:
+                json.dump(data, f)
+            print("যোগ হলো:", n.name)
+        elif n.do == "list":
+            for k, v in hosts().items():
+                print(k, v["addr"], v["port"])
+        else:
+            cmd = n.cmd
+            if not cmd:
+                raise ShiftError("ব্যবহার: sa-shift run NAME -i ফাইল -o ফল -- কমান্ড")
+            return run(n.name, n.i, n.o, n.dest, n.force, n.keep, cmd)
+    except KeyboardInterrupt:
+        return 130
+    except (ShiftError, OSError, ValueError, tarfile.TarError) as e:
+        print("sa-shift:", e, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""sa-budget: run a job only while battery, temperature and data stay within limits."""
+import argparse, glob, json, os, shutil, signal, subprocess, sys, time
+
+VERSION = "1.0.0"
+
+
+def readings():
+    """Battery percent, charging, temperature (C). A value Android hides stays None."""
+    r = {"battery": None, "charging": None, "temp": None}
+    base = os.environ.get("SA_BUDGET_POWER", "/sys/class/power_supply")
+    for d in sorted(glob.glob(os.path.join(base, "*"))):
+        def read(name):
+            try:
+                with open(os.path.join(d, name)) as f:
+                    return f.read().strip()
+            except OSError:
+                return ""
+        if read("type") != "Battery":
+            continue
+        if read("capacity").isdigit():
+            r["battery"] = int(read("capacity"))
+        if read("status"):
+            r["charging"] = read("status") in ("Charging", "Full")
+        if read("temp").lstrip("-").isdigit():
+            r["temp"] = int(read("temp")) / 10
+    if None in r.values() and shutil.which("termux-battery-status"):
+        try:
+            p = subprocess.run(["termux-battery-status"], capture_output=True, text=True, timeout=10)
+            j = json.loads(p.stdout)
+            r = {"battery": int(j["percentage"]), "charging": j["status"] in ("CHARGING", "FULL"),
+                 "temp": float(j["temperature"])}
+        except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError):
+            pass
+    return r
+
+
+def traffic():
+    """Total bytes of the whole phone (except loopback), or None."""
+    try:
+        with open(os.environ.get("SA_BUDGET_NETDEV", "/proc/net/dev")) as f:
+            rows = [x.split(":", 1) for x in f.read().splitlines()[2:]]
+        return sum(int(v.split()[0]) + int(v.split()[8]) for k, v in rows if k.strip() != "lo")
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def blocked(a, r):
+    why = []
+    if a.min_battery is not None and r["battery"] < a.min_battery and not r["charging"]:
+        why.append(f"ব্যাটারি {r['battery']}%")
+    if a.max_temp is not None and r["temp"] > a.max_temp:
+        why.append(f"তাপ {r['temp']}°C")
+    if a.charging_only and not r["charging"]:
+        why.append("চার্জে নেই")
+    return ", ".join(why)
+
+
+def say(text):
+    print("sa-budget:", text, file=sys.stderr, flush=True)
+
+
+def main():
+    argv = sys.argv[1:]
+    cut = argv.index("--") if "--" in argv else len(argv)
+    p = argparse.ArgumentParser(prog="sa-budget", usage="sa-budget [সীমা] -- কমান্ড",
+                                description="ব্যাটারি, তাপ, ডেটা বুঝে কাজ চালানো")
+    p.add_argument("--version", action="version", version=VERSION)
+    p.add_argument("--min-battery", type=int)
+    p.add_argument("--max-temp", type=float)
+    p.add_argument("--charging-only", action="store_true")
+    p.add_argument("--max-data", type=float, metavar="MB")
+    p.add_argument("--interval", type=float, default=15)
+    p.add_argument("--status", action="store_true")
+    a = p.parse_args(argv[:cut])
+    cmd = argv[cut + 1:]
+    r = readings()
+    if a.status:
+        for k, v in {**r, "network bytes": traffic()}.items():
+            print(k, ":", "পড়া যায় না" if v is None else v)
+        return 0
+    if not cmd or a.interval <= 0:
+        p.error("-- এর পরে কমান্ড দিন")
+    need = [k for k, wanted in (("battery", a.min_battery is not None), ("charging", a.min_battery is not None or a.charging_only),
+                                ("temp", a.max_temp is not None)) if wanted]
+    start = traffic()
+    if any(r[k] is None for k in need) or (a.max_data is not None and start is None):
+        say("দরকারি তথ্য এই ফোনে পড়া যায় না, তাই চালানো হলো না (sa-budget --status)")
+        return 2
+    child, paused, waiting = None, False, False
+
+    def forward(sig, _):
+        if child is None:
+            raise KeyboardInterrupt
+        try:
+            os.killpg(child.pid, sig)
+            os.killpg(child.pid, signal.SIGCONT)
+        except ProcessLookupError:
+            pass
+
+    for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(s, forward)
+    try:
+        while True:
+            r = readings()
+            if any(r[k] is None for k in need):
+                why = "তথ্য পড়া যাচ্ছে না"
+            else:
+                why = blocked(a, r)
+            if child is None:
+                if not why:
+                    start = traffic()
+                    child = subprocess.Popen(cmd, start_new_session=True)
+                else:
+                    if not waiting:
+                        say("অপেক্ষা: " + why)
+                        waiting = True
+                    time.sleep(a.interval)
+                    continue
+            elif child.poll() is not None:
+                return child.returncode if child.returncode >= 0 else 128 - child.returncode
+            elif bool(why) != paused:
+                os.killpg(child.pid, signal.SIGSTOP if why else signal.SIGCONT)
+                paused = bool(why)
+                say("থামানো হলো: " + why if why else "আবার চালু")
+            if a.max_data is not None:
+                now = traffic()
+                if now is None or now - start > a.max_data * 1e6:
+                    say("ডেটার সীমা শেষ, কাজ বন্ধ করা হলো")
+                    os.killpg(child.pid, signal.SIGKILL)
+                    child.wait()
+                    return 3
+            try:
+                child.wait(a.interval)
+            except subprocess.TimeoutExpired:
+                pass
+    except KeyboardInterrupt:
+        return 130
+    except (OSError, ValueError) as e:
+        say(str(e))
+        return 2
+    finally:
+        if child is not None and child.poll() is None:
+            os.killpg(child.pid, signal.SIGKILL)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

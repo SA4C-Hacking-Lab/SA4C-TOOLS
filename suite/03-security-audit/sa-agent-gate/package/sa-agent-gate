@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""sa-agent-gate: allow / ask / deny commands coming from an AI agent, with a tamper-evident log.
+A gate, not a sandbox: it only controls commands that are sent through it."""
+import argparse, fcntl, hashlib, json, os, re, shlex, signal, subprocess, sys, time
+
+VERSION = "1.0.0"
+# Read-only programs that may run without asking, when every argument is plain.
+SAFE = {"ls", "pwd", "whoami", "date", "echo", "cat", "head", "tail", "wc", "grep", "which", "uname", "df", "du"}
+META = set(";|&<>$`\n\r*?[]{}~()\\#!")
+SECRET = re.compile(r"(\.ssh|\.gnupg|\.aws|\.netrc|\.git-credentials|\.env\b|id_rsa|id_ed25519|_history|token|secret|passw|\.sa-agent-gate|^/proc)", re.I)
+DENY = [re.compile(x) for x in (
+    r"\brm\s+.*-[a-zA-Z]*[rR].*\s[\"']?(/|~|\$HOME|/sdcard)/?\*?[\"']?(\s|$)",
+    r"\b(curl|wget)\b[^;&]*\|\s*(ba|z|da)?sh\b",
+    r"\bmkfs|\bdd\b.*\bof=/dev/", r":\(\)\s*\{", r"/dev/(tcp|udp)/",
+    r"sa-agent-gate", r"\.sa-agent-gate")]
+
+
+def home():
+    path = os.environ.get("SA_GATE_HOME") or os.path.expanduser("~/.sa-agent-gate")
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    return path
+
+
+def policy():
+    """User rules: {"allow": [regex...], "deny": [regex...]}. A broken file stops everything."""
+    path = os.path.join(home(), "policy.json")
+    if not os.path.exists(path):
+        return [], []
+    with open(path) as f:
+        data = json.load(f)
+    return [re.compile(x) for x in data.get("allow", [])], [re.compile(x) for x in data.get("deny", [])]
+
+
+def decide(text):
+    allow, deny = policy()
+    if os.path.exists(os.path.join(home(), "STOP")):
+        return "deny", "STOP চালু আছে"
+    if any(rx.search(text) for rx in DENY + deny):
+        return "deny", "নিষিদ্ধ নিয়মে পড়েছে"
+    if any(rx.fullmatch(text) for rx in allow):
+        return "allow", "আপনার allow তালিকা"
+    if META & set(text):
+        return "ask", "shell-এর বিশেষ চিহ্ন আছে"
+    try:
+        words = shlex.split(text)
+    except ValueError:
+        return "ask", "কমান্ড পড়া যায়নি"
+    if not words or words[0] not in SAFE:
+        return "ask", "নিরাপদ তালিকায় নেই"
+    if words[0] == "date" and any(not w.startswith("+") for w in words[1:]):
+        return "ask", "সময় বদলাতে চায়"
+    if words[0] == "grep" and any("recurse" in w for w in words[1:]):
+        return "ask", "পুরো ফোল্ডার পড়বে"
+    for word in words[1:]:
+        if SECRET.search(word) or SECRET.search(os.path.realpath(word)):
+            return "ask", "গোপন তথ্যের ফাইল হতে পারে"
+        if word.startswith(("-r", "-R", "--recursive")) or (words[0] == "grep" and re.match(r"-\w*[rR]", word)):
+            return "ask", "পুরো ফোল্ডার পড়বে"
+    return "allow", "শুধু পড়ার কমান্ড"
+
+
+def chain(previous, record):
+    body = json.dumps(record, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256((previous + body).encode("utf-8", "surrogateescape")).hexdigest()
+
+
+def log(**record):
+    record["time"] = int(time.time())
+    fd = os.open(os.path.join(home(), "log.jsonl"), os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "r+", encoding="utf-8", errors="surrogateescape") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.seek(0)
+        previous = ""
+        for line in f:
+            previous = line.rsplit('"hash": "', 1)[-1][:64]
+        record["hash"] = chain(previous, record)
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
+def verify_log():
+    path, previous = os.path.join(home(), "log.jsonl"), ""
+    if not os.path.exists(path):
+        return True, 0
+    count = 0
+    with open(path, encoding="utf-8", errors="surrogateescape") as f:
+        for count, line in enumerate(f, 1):
+            try:
+                record = json.loads(line)
+                claimed = record.pop("hash")
+            except (ValueError, KeyError):
+                return False, count
+            if chain(previous, record) != claimed:
+                return False, count
+            previous = claimed
+    return True, count
+
+
+def ask(text, why):
+    try:
+        with open("/dev/tty", "r+b", buffering=0) as tty:
+            shown = "".join(c if c.isprintable() else repr(c)[1:-1] for c in text)
+            tty.write(("\n[agent-gate] %s\n  %s\nচালাব? (yes লিখুন): " % (why, shown)).encode())
+            return tty.readline().decode(errors="replace").strip().lower() == "yes"
+    except OSError:
+        return False  # nobody to ask: refuse
+
+
+def gate(text, argv, check_only):
+    decision, why = decide(text)
+    if check_only:
+        print("%s: %s" % (decision, why))
+        return {"allow": 0, "ask": 1, "deny": 2}[decision]
+    if decision == "ask":
+        decision = "approved" if ask(text, why) else "refused"
+    log(command=text, cwd=os.getcwd(), decision=decision, why=why)
+    if decision not in ("allow", "approved"):
+        print("sa-agent-gate: চালানো হয়নি (%s)" % why, file=sys.stderr)
+        return 126
+    try:
+        code = subprocess.run(argv).returncode
+    except OSError as e:
+        print("sa-agent-gate: %s" % e, file=sys.stderr)
+        code = 127
+    log(command=text, decision="finished", exit=code)
+    return code if code >= 0 else 128 - code
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    try:
+        if argv[:1] == ["-c"] and len(argv) == 2:  # used as an agent's "shell"
+            return gate(argv[1], ["sh", "-c", argv[1]], False)
+        if argv[:1] in (["run"], ["check"]):
+            rest = argv[2:] if argv[1:2] == ["--"] else argv[1:]
+            if not rest:
+                print("ব্যবহার: sa-agent-gate run -- কমান্ড", file=sys.stderr)
+                return 2
+            return gate(shlex.join(rest), rest, argv[0] == "check")
+        p = argparse.ArgumentParser(prog="sa-agent-gate", description="run -- CMD | check -- CMD | -c 'CMD' | stop | resume | log")
+        p.add_argument("action", choices=["stop", "resume", "log"])
+        p.add_argument("--verify", action="store_true")
+        p.add_argument("--version", action="version", version=VERSION)
+        a = p.parse_args(argv)
+        flag = os.path.join(home(), "STOP")
+        if a.action == "stop":
+            open(flag, "w").close()
+            print("সব কমান্ড বন্ধ")
+        elif a.action == "resume":
+            if not ask("resume", "গেট আবার চালু করা"):
+                return 126
+            if os.path.exists(flag):
+                os.unlink(flag)
+        elif a.verify:
+            good, n = verify_log()
+            print("লগ অক্ষত (%d লাইন)" % n if good else "লগ বদলানো হয়েছে: লাইন %d" % n)
+            return 0 if good else 2
+        else:
+            path = os.path.join(home(), "log.jsonl")
+            if os.path.exists(path):
+                with open(path, errors="replace") as f:
+                    for line in f.readlines()[-30:]:
+                        r = json.loads(line)
+                        print(time.strftime("%m-%d %H:%M", time.localtime(r["time"])), r["decision"], repr(r["command"]))
+        return 0
+    except (OSError, ValueError, re.error) as e:
+        print("sa-agent-gate: %s (কিছু চালানো হয়নি)" % e, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

@@ -1,0 +1,1 @@
+{"id":"T_APKDIFF","name":"sa-apk-diff","version":"1.0.0","package":"sa-apk-diff","arch":"all","depends":["python","sa-apk-audit"],"license":"Apache-2.0","third_party":[],"status":"complete-host-tested","device_tested":false}
